@@ -1,0 +1,297 @@
+"""Verification flow (spec 8.3). Checks run in the specified order; verifiers only ever see data
+from the *verified payload*, never from what the PDF page shows. Nothing is stored or logged."""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import re
+
+from pydantic import ValidationError
+
+from app.crypto import jws
+from app.crypto.canonical import sha512
+from app.db.models import Document
+from app.pdf import pades
+from app.pdf.extract import PDFFormatError, extract_credential
+from app.qr import codec
+from app.schemas.payload import PayloadV1, age_on, parse_payload
+from app.timestamp.tst_validate import TimestampInvalid, validate_tst
+
+RESULTS = ["VALID", "VALID_WITH_WARNINGS", "EXPIRED", "NOT_YET_VALID", "REVOKED", "INVALID_SIGNATURE",
+           "UNKNOWN_ISSUER", "TIMESTAMP_INVALID", "PHOTO_MISMATCH", "MALFORMED"]
+CHECKS = ["format", "algorithm", "issuer", "signature", "timestamp", "schema", "validity_period", "photo",
+          "revocation", "pdf_signature"]
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MAX_IMAGE = 5 * 1024 * 1024
+MAX_PDF = 10 * 1024 * 1024
+
+
+class _Stop(Exception):
+    def __init__(self, result: str, check: str, message: str):
+        self.result, self.check, self.message = result, check, message
+
+
+def _iso(t: dt.datetime) -> str:
+    return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class VerificationService:
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+    # --- public entry points -----------------------------------------------------
+    def verify_pdf(self, pdf: bytes) -> dict:
+        try:
+            ex = extract_credential(pdf)
+        except PDFFormatError as e:
+            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+        return self._run(ex.jws, tst=ex.tsr, photo=ex.photo, pdf=pdf, mode="pdf")
+
+    def verify_link_token(self, token: str) -> dict:
+        """Check the stored signed PDF behind a QR link. Unknown or forged links are reported as malformed."""
+        from app.db.models import Document
+        from app.services import verifylink
+        doc_id = verifylink.parse_token(self.ctx.settings.vault_key, token)
+        if doc_id is None:
+            return self._response("MALFORMED", {"format": "fail"}, [], message="this verification link is not valid")
+        with self.ctx.session() as s:
+            d = s.get(Document, doc_id)
+            name = d.vault_pdf if d is not None else None
+        if not name:
+            return self._response("MALFORMED", {"format": "fail"}, [], message="this verification link is not valid")
+        return self.verify_pdf(self.ctx.vault.get(name))
+
+    def verify_qr_text(self, text: str | None = None, qr_base64: str | None = None) -> dict:
+        from app.services import verifylink
+        link = verifylink.token_from_url(text or qr_base64 or "")
+        if link:
+            return self.verify_link_token(link)
+        try:
+            token = self._token_from_text(qr_base64 if qr_base64 is not None else (text or ""))
+        except (codec.QRFormatError, ValueError, UnicodeError):
+            return self._response(
+                "MALFORMED", {"format": "fail"}, [],
+                message="unreadable QR content: paste the signed text (it starts with eyJ) or the QR data, "
+                        "or upload the PDF / QR image instead")
+        return self._run(token, tst=None, photo=None, pdf=None, mode="qr")
+
+    @staticmethod
+    def _token_from_text(raw: str) -> str:
+        """Accept the signed text (JWS), or the QR bytes as base64/base64url, with stray quotes/spaces/newlines."""
+        t = "".join(raw.strip().strip("\"'`<>").split())
+        if t.startswith("eyJ") and t.count(".") == 2:
+            return t
+        if t[:2] == "GD":
+            return codec.qr_bytes_to_jws(t.encode("latin-1"))
+        pad = t + "=" * (-len(t) % 4)
+        try:
+            blob = base64.urlsafe_b64decode(pad)
+        except ValueError:
+            blob = base64.b64decode(pad, validate=False)
+        if blob[:2] == b"GD":
+            return codec.qr_bytes_to_jws(blob)
+        inner = blob.decode("ascii", "ignore").strip()
+        if inner.startswith("eyJ") and inner.count(".") == 2:
+            return inner
+        raise codec.QRFormatError("unreadable QR content")
+
+    def verify_qr_image(self, image: bytes) -> dict:
+        if len(image) > MAX_IMAGE:
+            return self._response("MALFORMED", {"format": "fail"}, [], message="image too large")
+        try:
+            cands = codec.decode_qr_image(image)
+        except codec.QRFormatError as e:
+            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+        from app.services import verifylink
+        for c in cands:
+            link = verifylink.token_from_url(c.decode("utf-8", "ignore"))
+            if link:
+                return self.verify_link_token(link)
+        for c in cands:
+            try:
+                return self._run(codec.qr_bytes_to_jws(c), tst=None, photo=None, pdf=None, mode="qr")
+            except codec.QRFormatError:
+                continue
+            except ValueError:
+                continue
+        # maybe the QR holds a plain JWS string (other issuers / scanners)
+        for c in cands:
+            try:
+                txt = c.decode("ascii").strip()
+            except UnicodeDecodeError:
+                continue
+            if txt.count(".") == 2:
+                return self._run(txt, tst=None, photo=None, pdf=None, mode="qr")
+        return self._response("MALFORMED", {"format": "fail"}, [], message="QR code is not a gov-doc credential")
+
+    # --- core ---------------------------------------------------------------------
+    def _run(self, token: str, *, tst: bytes | None, photo: bytes | None, pdf: bytes | None,
+             mode: str) -> dict:
+        ctx = self.ctx
+        trust = ctx.trust
+        checks = {k: "not_run" for k in CHECKS}
+        warnings: list[dict] = []
+        doc: dict | None = None
+        payload: PayloadV1 | None = None
+        tst_info = None
+        kid = None
+        try:
+            # 1: format
+            try:
+                parsed = jws.parse_jws(token)
+            except jws.JWSError as e:
+                raise _Stop("MALFORMED", "format", str(e)) from e
+            checks["format"] = "pass"
+            # 2: algorithm allow-list
+            try:
+                jws.check_alg(parsed)
+            except jws.AlgorithmNotAllowed as e:
+                raise _Stop("INVALID_SIGNATURE", "algorithm", str(e)) from e
+            checks["algorithm"] = "pass"
+            # 3: kid -> certificate chaining to the pinned root
+            kid = parsed.header.get("kid")
+            cert = trust.get_issuer_cert(kid) if isinstance(kid, str) else None
+            if cert is None or not trust.chains_to_root(cert):
+                raise _Stop("UNKNOWN_ISSUER", "issuer", "signing certificate is not trusted")
+            checks["issuer"] = "pass"
+            # 4: signature
+            if parsed.header.get("typ") != jws.TYP_DOC or not jws.verify_signature(
+                    parsed, cert.public_key()):  # type: ignore[arg-type]
+                raise _Stop("INVALID_SIGNATURE", "signature", "signature does not verify")
+            checks["signature"] = "pass"
+            raw = parsed.payload  # data from here on is signed data
+            # 5: trusted timestamp
+            tst_info = self._check_timestamp(parsed, raw, cert, kid, tst, mode, checks, warnings)
+            # 6: schema
+            try:
+                payload = parse_payload(raw)
+            except (ValidationError, ValueError) as e:
+                raise _Stop("MALFORMED", "schema", "payload does not match the schema") from e
+            checks["schema"] = "pass"
+            doc = self._document(payload, None)
+            # 7: validity period
+            now = ctx.now()
+            iat, nbf, exp = payload.times()
+            if now < nbf:
+                raise _Stop("NOT_YET_VALID", "validity_period", "document is not valid yet")
+            if now >= exp:
+                raise _Stop("EXPIRED", "validity_period", "document has expired")
+            checks["validity_period"] = "pass"
+            # 8: photo
+            if mode == "pdf":
+                if photo is None or sha512(photo).hex() != payload.photo_sha512:
+                    doc = self._document(payload, None)
+                    raise _Stop("PHOTO_MISMATCH", "photo", "embedded photo does not match the signed hash")
+                checks["photo"] = "pass"
+                doc = self._document(payload, photo)
+            else:
+                checks["photo"] = "warn"
+                warnings.append({"code": "PHOTO_NOT_VERIFIED",
+                                 "message": "QR-only verification cannot check the photo; compare against the holder."})
+            # 9: revocation (bulk signed list)
+            try:
+                revoked = ctx.status.revoked_ids_verified(trust)
+            except Exception:  # noqa: BLE001
+                raise _Stop("INVALID_SIGNATURE", "revocation", "revocation list unavailable or invalid") from None
+            if payload.doc_id in revoked:
+                raise _Stop("REVOKED", "revocation", "document has been revoked")
+            checks["revocation"] = "pass"
+            # 10: PAdES (warning only)
+            if mode == "pdf":
+                res = pades.check_pades(pdf or b"", trust.root, list(trust.issuing.values()), trust.tsa_roots)
+                if res.ok:
+                    checks["pdf_signature"] = "pass"
+                else:
+                    checks["pdf_signature"] = "warn"
+                    warnings.append({"code": "PDF_MODIFIED", "message":
+                                     "The PDF file was modified after issuance. Only the returned data is trustworthy."})
+            else:
+                checks["pdf_signature"] = "skipped"
+            result = "VALID_WITH_WARNINGS" if warnings else "VALID"
+            return self._response(result, checks, warnings, doc=doc, payload=payload, tst_info=tst_info,
+                                  kid=kid, tsa_name=tst_info.tsa_name if tst_info else None)
+        except _Stop as stop:
+            checks[stop.check] = "fail"
+            show_doc = doc if stop.result in ("EXPIRED", "NOT_YET_VALID", "REVOKED", "PHOTO_MISMATCH") else None
+            return self._response(stop.result, checks, warnings, doc=show_doc, payload=payload if show_doc else None,
+                                  tst_info=tst_info, kid=kid, message=stop.message)
+
+    def _check_timestamp(self, parsed, raw, cert, kid, tst, mode, checks, warnings):
+        ctx = self.ctx
+        trust = ctx.trust
+        doc_id = raw.get("doc_id") if isinstance(raw, dict) else None
+        if tst is None and mode == "qr" and isinstance(doc_id, str) and UUID_RE.match(doc_id):
+            with ctx.session() as s:
+                d = s.get(Document, doc_id)
+                if d is not None:
+                    tst = d.tst
+        if tst is None:
+            if mode == "pdf":
+                raise _Stop("TIMESTAMP_INVALID", "timestamp", "no timestamp embedded in the PDF")
+            # signing time unprovable: only accept if the signing key was never revoked and is valid now
+            if trust.revoked_at(kid) is not None or not trust.valid_at(cert, ctx.now()):
+                raise _Stop("TIMESTAMP_INVALID", "timestamp",
+                            "signing key is revoked or expired and the signing time cannot be proven")
+            checks["timestamp"] = "warn"
+            warnings.append({"code": "TIMESTAMP_NOT_CHECKED",
+                             "message": "The trusted timestamp could not be retrieved or checked."})
+            return None
+        try:
+            info = validate_tst(tst, sha512(parsed.signature), trust.tsa_roots)
+        except TimestampInvalid as e:
+            raise _Stop("TIMESTAMP_INVALID", "timestamp", str(e)) from e
+        if not trust.valid_at(cert, info.gen_time):
+            raise _Stop("TIMESTAMP_INVALID", "timestamp", "issuing certificate was not valid at signing time")
+        rev = trust.revoked_at(kid)
+        if rev is not None and info.gen_time >= rev:
+            raise _Stop("TIMESTAMP_INVALID", "timestamp", "signed after the signing key was revoked")
+        if info.gen_time > ctx.now() + dt.timedelta(minutes=5):
+            raise _Stop("TIMESTAMP_INVALID", "timestamp", "timestamp lies in the future")
+        iat = raw.get("iat") if isinstance(raw, dict) else None
+        if isinstance(iat, str):
+            try:
+                t_iat = dt.datetime.strptime(iat, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.UTC)
+                if info.gen_time < t_iat - dt.timedelta(minutes=5):
+                    raise _Stop("TIMESTAMP_INVALID", "timestamp", "timestamp predates the document")
+            except ValueError:
+                pass
+        checks["timestamp"] = "pass"
+        return info
+
+    # --- response shaping -----------------------------------------------------------
+    def _document(self, p: PayloadV1, photo: bytes | None) -> dict:
+        s = p.subject.model_dump(mode="json", exclude_none=True)
+        d = {"doc_id": p.doc_id, "doc_type": p.doc_type, **s}
+        if photo is not None:
+            d["photo"] = "data:image/jpeg;base64," + base64.b64encode(photo).decode()
+        return d
+
+    def _response(self, result: str, checks: dict, warnings: list, *, doc: dict | None = None,
+                  payload: PayloadV1 | None = None, tst_info=None, kid: str | None = None,
+                  tsa_name: str | None = None, message: str | None = None) -> dict:
+        ctx = self.ctx
+        if not isinstance(checks, dict) or "format" not in checks or len(checks) < len(CHECKS):
+            full = {k: "not_run" for k in CHECKS}
+            full.update(checks)
+            checks = full
+        out: dict = {"result": result, "checked_at": _iso(ctx.now()), "checks": checks,
+                     "warnings": warnings}
+        if message:
+            out["message"] = message
+        if doc is not None:
+            out["document"] = doc
+            if ctx.settings.enable_age_derivation and payload is not None:
+                age = age_on(payload.subject.date_of_birth, ctx.now().date())
+                out["derived"] = {"age_years": age, "age_over_18": age >= 18, "age_over_19": age >= 19,
+                                  "age_over_21": age >= 21}
+        if payload is not None and doc is not None:
+            out["issuance"] = {
+                "issuer": payload.issuer.name, "kid": kid, "signed_at": payload.iat,
+                "timestamp_authority": tst_info.tsa_name if tst_info else None,
+                "timestamped_at": _iso(tst_info.gen_time) if tst_info else None,
+            }
+        return out
+
+
+_unused = json

@@ -1,0 +1,163 @@
+"""Public verification page opened by scanning the QR: GET /v/<token> shows the result, /v/<token>/pdf the PDF.
+
+No script runs on this page (strict CSP). It shows the minimum needed to check a person against a document:
+name, document type and number, expiry, photo and the result of every check. The full PDF is one tap away.
+"""
+# ruff: noqa: E501  (the inline stylesheet and logo are single long lines)
+from __future__ import annotations
+
+import html
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, Response
+
+from app.api.deps import get_ctx, limiter
+from app.services import verifylink
+
+router = APIRouter(include_in_schema=False)
+
+PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'")
+HDR = {"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+       "Referrer-Policy": "no-referrer"}
+TITLES = {"DRIVERS_LICENCE": "Driver's licence", "PASSPORT": "Passport", "NATIONAL_ID": "National ID card",
+          "HEALTH_CARD": "Health card"}
+NUMBER_KEYS = ("licence_number", "passport_number", "id_number", "card_number")
+CHECK_TEXT = {
+    "format": "File is readable", "algorithm": "Approved signature type", "issuer": "Signed by the trusted issuer",
+    "signature": "Data unchanged since signing", "timestamp": "Independent time stamp", "schema": "Fields well-formed",
+    "validity_period": "Within issue and expiry dates", "photo": "Photo matches the signature",
+    "revocation": "Not revoked", "pdf_signature": "PDF file signed and unchanged"}
+# result -> (css class, title, explanation). Same wording as the website.
+VERDICT = {
+    "VALID": ("ok", "Genuine and unchanged", "Issued by the authority and not altered since. Safe to accept."),
+    "VALID_WITH_WARNINGS": ("warn", "Genuine, with notes", "The document is genuine, but please read the notes below."),
+    "EXPIRED": ("warn", "Expired", "This document is genuine but it is past its expiry date. Do not accept it as current."),
+    "NOT_YET_VALID": ("warn", "Not valid yet", "This document is genuine but its start date has not arrived."),
+    "REVOKED": ("bad", "Revoked: do not accept", "The authority has cancelled this document."),
+    "INVALID_SIGNATURE": ("bad", "Not genuine", "The signature does not match. The document was changed or is a forgery."),
+    "UNKNOWN_ISSUER": ("bad", "Unknown issuer", "This was not signed by a trusted issuing key."),
+    "TIMESTAMP_INVALID": ("bad", "Time stamp problem", "The independent time stamp could not be confirmed."),
+    "PHOTO_MISMATCH": ("bad", "Photo was changed", "The photo does not match what was signed."),
+    "MALFORMED": ("bad", "Could not read this", "This is not a document we can check."),
+}
+CSS = """
+:root{color-scheme:light dark;--bg:#f4f5fb;--sf:#fff;--tx:#14162b;--mu:#5a607a;--ln:#dde0ee;--ok:#14774a;--okb:#e3f6ec;--wn:#8a5a00;--wnb:#fff3d6;--bd:#b3261e;--bdb:#fde8e6;--br:#2d3a8f}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1123;--sf:#181b33;--tx:#eceefb;--mu:#a3a9c9;--ln:#2b3060;--ok:#5fd39a;--okb:#12332a;--wn:#f1c35b;--wnb:#3a2e10;--bd:#ff8f87;--bdb:#40191a;--br:#8fa0ff}}
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--tx)}
+main{max-width:520px;margin:0 auto;padding:16px 16px 28px}
+.brand{display:flex;align-items:center;gap:.5rem;font-weight:700;margin:4px 0 14px}
+.brand svg{width:30px;height:30px}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:18px;box-shadow:0 6px 24px rgba(20,22,43,.07);margin-bottom:14px}
+.verdict{border-radius:16px;padding:18px;margin-bottom:14px;display:flex;gap:14px;align-items:center}
+.verdict .ic{font-size:2.2rem;line-height:1;font-weight:800;width:48px;text-align:center}
+.verdict h1{margin:0;font-size:1.35rem}.verdict p{margin:.1rem 0 0}
+.verdict.ok{background:var(--okb);color:var(--ok)}.verdict.warn{background:var(--wnb);color:var(--wn)}.verdict.bad{background:var(--bdb);color:var(--bd)}
+.head{display:flex;gap:14px;align-items:center;margin-bottom:.9rem}
+img{width:96px;height:126px;object-fit:cover;border-radius:12px;border:1px solid var(--ln);flex:none}
+.kind{color:var(--mu);font-weight:600}.nm{font-size:1.3rem;font-weight:800;line-height:1.2}.num{font-family:ui-monospace,Menlo,monospace;font-weight:700;word-break:break-all}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:.35rem .9rem}dt{color:var(--mu)}dd{margin:0;font-weight:600;word-break:break-word}
+h2{font-size:1rem;margin:0 0 .4rem}
+ul{list-style:none;padding:0;margin:0}li{padding:.45rem 0;border-bottom:1px solid var(--ln);display:flex;justify-content:space-between;gap:.6rem}li:last-child{border:0}
+.p{color:var(--ok);font-weight:700}.f{color:var(--bd);font-weight:700}.n{color:var(--mu)}
+details summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;list-style:none;justify-content:space-between}
+details summary::-webkit-details-marker{display:none}
+details summary::after{content:"+";font-size:1.3rem;color:var(--mu)}details[open] summary::after{content:"\\2212"}
+a.btn{display:block;text-align:center;background:var(--br);color:var(--sf);text-decoration:none;border-radius:12px;padding:14px;font-weight:700;margin-bottom:10px}
+a.btn.sec{background:transparent;color:var(--br);border:2px solid var(--br)}
+small{color:var(--mu)}
+"""
+LOGO = ('<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#2d3a8f"/>'
+        '<path d="M32 9l19 5v17c0 12-8 20-19 24-11-4-19-12-19-24V14z" fill="#fff"/>'
+        '<path d="M22 32l7 7 13-14" fill="none" stroke="#2d3a8f" stroke-width="5" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>')
+
+
+def _page(body: str, status: int = 200) -> HTMLResponse:
+    head = ("<!doctype html><html lang=en><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content='light dark'>"
+            "<title>Document check</title>")
+    doc = (f"{head}<style>{CSS}</style></head><body><main><div class=brand>{LOGO}<span>Document Check</span></div>{body}"
+           "<p><small>SPECIMEN / DEMO service. Demo Government Authority is fictional; these documents have no legal "
+           "force. Checking a document does not store who checked it.</small></p></main></body></html>")
+    return HTMLResponse(doc, status_code=status, headers=HDR)
+
+
+def _e(x) -> str:
+    return html.escape(str(x if x is not None else ""))
+
+
+def _date(v) -> str:
+    return _e(str(v or "")[:10])
+
+
+def render_result(v: dict, token: str, home_link: bool = True) -> str:
+    res = v.get("result", "MALFORMED")
+    cls, title, text = VERDICT.get(res, VERDICT["MALFORMED"])
+    if any(w.get("code") == "PDF_MODIFIED" for w in (v.get("warnings") or [])):
+        cls, title, text = ("warn", "This PDF file was modified",
+                            "The signed details below are genuine, but the PDF itself was changed after it was issued. "
+                            "Trust only the details shown here, not what the pages of the PDF say.")
+    icon = {"ok": "&#10003;", "warn": "!", "bad": "&#10007;"}[cls]
+    d = v.get("document") or {}
+    out = [f'<div class="verdict {cls}" role=status><div class=ic aria-hidden=true>{icon}</div>'
+           f'<div><h1>{_e(title)}</h1><p>{_e(text)}</p></div></div>']
+    if d:
+        num = next((d[k] for k in NUMBER_KEYS if k in d), "")
+        photo = d.get("photo") or ""
+        img = f'<img alt="Photo on the document" src="{_e(photo)}">' if photo.startswith("data:image/") else ""
+        rows = [("Date of birth", _date(d.get("date_of_birth"))), ("Valid until", _date(d.get("expiry_date"))),
+                ("Issued by", _e((v.get("issuance") or {}).get("issuer")))]
+        for k, label in (("nationality", "Nationality"), ("place_of_birth", "Place of birth"), ("sex", "Sex"),
+                         ("region", "Region")):
+            if d.get(k):
+                rows.append((label, _e(d[k])))
+        if d.get("licence_classes"):
+            rows.append(("Classes", _e(", ".join(d["licence_classes"]))))
+        kind = _e(TITLES.get(d.get("doc_type"), "Document"))
+        out.append(f'<div class=card><div class=head>{img}<div><div class=kind>{kind}'
+                   f'</div><div class=nm>{_e(d.get("given_names"))} {_e(d.get("family_name"))}</div>'
+                   f'<div class=num>{_e(num)}</div></div></div><dl>'
+                   + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
+    if v.get("warnings"):
+        out.append("<div class=card><h2>Notes</h2><ul>" + "".join(
+            f"<li>{_e(w.get('message') or w.get('code'))}</li>" for w in v["warnings"]) + "</ul></div>")
+    checks = v.get("checks") or {}
+    out.append("<div class=card><details><summary>Technical checks</summary><ul>" + "".join(
+        f"<li><span>{_e(CHECK_TEXT.get(k, k))}</span><span class={'p' if c == 'pass' else 'f' if c == 'fail' else 'n'}>"
+        f"{_e(c.replace('_', ' ').upper())}</span></li>" for k, c in checks.items()) + "</ul></details></div>")
+    if d:
+        out.append(f'<a class=btn href="/v/{_e(token)}/pdf">Open the signed PDF</a>')
+    if home_link:
+        out.append('<a class="btn sec" href="/">Check another document</a>')
+    return "".join(out)
+
+
+@router.get("/v/{token}")
+@limiter.limit("60/minute")
+async def check_link(request: Request, token: str, ctx=Depends(get_ctx)):
+    v = await run_in_threadpool(ctx.verification.verify_link_token, token)
+    if v.get("message") == "this verification link is not valid":
+        return _page("<div class=card><span class='badge bad'>NOT FOUND</span><p>This verification link is not "
+                     "valid.</p></div>", 404)
+    return _page(render_result(v, token, home_link=not ctx.settings.lan_public_only))
+
+
+@router.get("/v/{token}/pdf")
+@limiter.limit("30/minute")
+async def open_pdf(request: Request, token: str, ctx=Depends(get_ctx)):
+    from app.db.models import Document
+    doc_id = verifylink.parse_token(ctx.settings.vault_key, token)
+    name = None
+    if doc_id:
+        with ctx.session() as s:
+            d = s.get(Document, doc_id)
+            name = d.vault_pdf if d is not None else None
+    if not name:
+        return _page("<div class=card><span class='badge bad'>NOT FOUND</span></div>", 404)
+    data = ctx.vault.get(name)
+    return Response(data, media_type="application/pdf", headers={
+        **HDR, "Content-Disposition": f'inline; filename="document-{doc_id}.pdf"',
+        "Content-Security-Policy": "default-src 'none'; sandbox"})

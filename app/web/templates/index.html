@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gov-Doc test console (SPECIMEN)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--ink:#1b2430;--mute:#5b6675;--line:#d9dee5;--bg:#f5f7fa;--brand:#12355b;--ok:#0a7a2f;--warn:#9a6700;--bad:#a30000}
+  *{box-sizing:border-box}
+  body{font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;color:var(--ink);background:var(--bg)}
+  header{background:var(--brand);color:#fff;padding:.7rem 1.2rem;display:flex;flex-wrap:wrap;gap:.6rem 1.5rem;align-items:center}
+  header h1{font-size:1.1rem;margin:0}
+  #session{margin-left:auto;display:flex;gap:.7rem;align-items:center;font-size:.9rem}
+  #session button{margin:0;background:#fff;color:var(--brand);padding:.25rem .7rem}
+  .banner{background:#fff3cd;border-bottom:1px solid #e0c36a;padding:.45rem 1.2rem;font-size:.85rem}
+  nav{display:flex;flex-wrap:wrap;gap:.2rem;padding:.6rem 1.2rem 0;border-bottom:1px solid var(--line);background:#fff}
+  nav button{margin:0;border:1px solid transparent;border-bottom:0;background:none;color:var(--mute);padding:.5rem 1rem;border-radius:6px 6px 0 0;cursor:pointer}
+  nav button.on{background:var(--bg);border-color:var(--line);color:var(--ink);font-weight:700}
+  main{max-width:1000px;margin:0 auto;padding:1rem 1.2rem 3rem}
+  section{display:none} section.on{display:block}
+  .card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:1rem 1.2rem;margin:1rem 0}
+  .card h2{font-size:1.05rem;margin:0 0 .6rem}
+  .hint{color:var(--mute);font-size:.85rem;margin:.2rem 0 .6rem}
+  label{display:block;margin:.55rem 0 .15rem;font-weight:600;font-size:.88rem}
+  input,select,textarea{width:100%;padding:.42rem .5rem;border:1px solid #b9c1cc;border-radius:5px;font:inherit;background:#fff}
+  textarea{font-family:ui-monospace,Menlo,monospace;font-size:.8rem}
+  button{margin:.7rem .4rem 0 0;padding:.48rem 1rem;border:0;border-radius:6px;background:var(--brand);color:#fff;cursor:pointer;font:inherit}
+  button.sec{background:#e8edf3;color:var(--ink)} button.danger{background:var(--bad)} button:disabled{opacity:.5;cursor:default}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.2rem 1rem}
+  .checks{display:flex;flex-wrap:wrap;gap:.2rem 1rem}.checks label{font-weight:400;display:flex;gap:.3rem;align-items:center;margin:.2rem 0}
+  .checks input{width:auto}
+  table{border-collapse:collapse;width:100%;font-size:.86rem} th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--mute);font-weight:600}
+  code,.mono{font-family:ui-monospace,Menlo,monospace;font-size:.82rem;word-break:break-all}
+  pre{background:#f1f4f8;padding:.7rem;border-radius:6px;overflow:auto;max-height:320px;font-size:.78rem;margin:.5rem 0 0}
+  .msg{margin-top:.7rem;padding:.55rem .8rem;border-radius:6px;font-size:.9rem;display:none}
+  .msg.ok{display:block;background:#e5f5ea;border:1px solid #9bd2ae}.msg.err{display:block;background:#fde8e8;border:1px solid #e3a0a0}
+  .msg.info{display:block;background:#e8f0fb;border:1px solid #a9c2e8}
+  .gate{padding:.8rem 1rem;background:#fff;border:1px dashed #b9c1cc;border-radius:8px;margin:1rem 0;color:var(--mute)}
+  .badge{display:inline-block;padding:.3rem .8rem;border-radius:999px;font-weight:700;color:#fff}
+  .b-ok{background:var(--ok)}.b-warn{background:var(--warn)}.b-bad{background:var(--bad)}
+  .st{font-weight:700}.st-pass{color:var(--ok)}.st-warn{color:var(--warn)}.st-fail{color:var(--bad)}.st-skipped,.st-not_run{color:var(--mute)}
+  .secret{background:#fffbe6;border:1px solid #e0c36a;padding:.6rem .8rem;border-radius:6px;margin-top:.6rem}
+  .camcard{border:1px dashed var(--line);border-radius:10px;padding:.8rem 1rem;margin:1rem 0}
+  .camwrap{position:relative;max-width:420px;margin:.5rem 0;border-radius:10px;overflow:hidden;background:#000}
+  .camwrap video{width:100%;display:block}
+  .camframe{position:absolute;inset:18%;border:3px solid rgba(255,255,255,.85);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.25);pointer-events:none}
+  .qrcard{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;margin:.6rem 0}
+  .qrcard img{width:170px;height:170px;image-rendering:pixelated;background:#fff;padding:6px;border-radius:8px;border:1px solid var(--line)}
+  .qrcard .info{flex:1;min-width:220px}
+  .vwrap{display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start}.vwrap img{width:120px;border:1px solid var(--line);border-radius:4px}
+  details summary{cursor:pointer;color:var(--mute);margin-top:.6rem}
+  .row-actions button{margin:0 .3rem 0 0;padding:.25rem .6rem;font-size:.82rem}
+
+  /* ---- UX layer ---- */
+  :root{--accent:#1f6feb;--card-shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06)}
+  html{scroll-behavior:smooth}
+  header{position:sticky;top:0;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  nav{position:sticky;top:var(--hh,52px);z-index:19;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}
+  nav button{white-space:nowrap;transition:background .15s,color .15s}
+  nav button:hover{background:#eef2f7;color:var(--ink)}
+  nav button.on{box-shadow:inset 0 -3px 0 var(--accent)}
+  .card{box-shadow:var(--card-shadow);border-radius:10px}
+  .card h2{display:flex;align-items:center;gap:.5rem}
+  .step{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--accent);color:#fff;font-size:.8rem;font-weight:700}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  button{transition:filter .15s,transform .05s} button:hover:not(:disabled){filter:brightness(1.1)} button:active:not(:disabled){transform:translateY(1px)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button.busy{position:relative;color:transparent!important;pointer-events:none}
+  button.busy::after{content:"";position:absolute;inset:0;margin:auto;width:1em;height:1em;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+  button.sec.busy::after{border-color:var(--ink);border-right-color:transparent}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #bar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--accent);z-index:100;transition:width .3s,opacity .3s;opacity:0}
+  #bar.on{opacity:1;width:70%}
+  #toasts{position:fixed;right:1rem;bottom:1rem;display:flex;flex-direction:column;gap:.5rem;z-index:99;max-width:min(380px,92vw)}
+  .toast{background:#1b2430;color:#fff;padding:.6rem .9rem;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:.9rem;animation:tin .2s ease-out}
+  .toast.ok{background:#0a7a2f}.toast.err{background:#a30000}
+  @keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  #roleTip{max-width:1000px;margin:.8rem auto 0;padding:0 1.2rem}
+  #roleTip .tip{background:#e8f0fb;border:1px solid #a9c2e8;border-radius:10px;padding:.7rem 1rem;font-size:.92rem;display:flex;gap:.7rem;align-items:flex-start}
+  #roleTip .tip b{color:var(--brand)}
+  .pill{display:inline-block;padding:.1rem .55rem;border-radius:999px;font-size:.78rem;font-weight:600;background:#e8edf3;color:var(--ink)}
+  .pill.ok{background:#e5f5ea;color:var(--ok)}.pill.bad{background:#fde8e8;color:var(--bad)}.pill.warn{background:#fff3cd;color:var(--warn)}
+  .rolechip{background:rgba(255,255,255,.18);padding:.15rem .6rem;border-radius:999px;font-size:.8rem;font-weight:600;text-transform:capitalize}
+  .pwwrap{position:relative}.pwwrap input{padding-right:4.2rem}
+  .pwwrap button{position:absolute;right:.25rem;top:.2rem;margin:0;padding:.2rem .55rem;font-size:.78rem;background:#e8edf3;color:var(--ink)}
+  tbody tr:hover{background:#f7f9fc}
+  .empty{padding:1.2rem;text-align:center;color:var(--mute);border:1px dashed var(--line);border-radius:8px;background:#fafbfd}
+  details.helper summary{font-weight:700;color:var(--ink);margin:0 0 .4rem}
+  .sr{position:absolute;left:-9999px}
+  @media (max-width:640px){main{padding:.6rem .6rem 3rem}.card{padding:.8rem}header h1{font-size:.95rem}.grid{grid-template-columns:1fr}table{font-size:.8rem}}
+  .slip{display:none}
+  @media print{body *{visibility:hidden}.slip,.slip *{visibility:visible}.slip{display:block;position:absolute;left:0;top:0;width:100%;padding:24mm 18mm;color:#000;background:#fff;font-size:12pt}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+
+  /* ================= Modern theme (sidebar app) ================= */
+  :root{--ink:#0f172a;--mute:#64748b;--line:#e6e8f0;--bg:#f4f5fb;--brand:#4f46e5;--accent:#4f46e5;--side:#0f172a;--ok:#059669;--warn:#b45309;--bad:#dc2626;
+        --card-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px -12px rgba(15,23,42,.12)}
+  body{font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);
+       display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-rows:auto auto auto 1fr;
+       grid-template-areas:"nav banner" "nav header" "nav tip" "nav main";min-height:100vh}
+  nav{grid-area:nav;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;flex-wrap:nowrap;gap:.15rem;
+      padding:1.1rem .8rem;background:var(--side);border:0;overflow-y:auto;z-index:30}
+  nav::before{content:"Gov-Doc";display:block;color:#fff;font-weight:800;font-size:1.25rem;letter-spacing:.01em;padding:.2rem .7rem .2rem 2.6rem;margin-bottom:.2rem;
+      background:linear-gradient(135deg,#6366f1,#8b5cf6) no-repeat .6rem center/1.6rem 1.6rem;border-radius:8px;background-clip:padding-box}
+  nav::after{content:"SPECIMEN / DEMO\A Not a real government service";white-space:pre;margin-top:auto;color:#64748b;font-size:.72rem;line-height:1.4;padding:.8rem .7rem 0;border-top:1px solid #1e293b}
+  nav button{display:flex;align-items:center;gap:.7rem;width:100%;text-align:left;margin:0;padding:.6rem .75rem;border:0;border-radius:10px;background:none;color:#cbd5e1;font-weight:500;box-shadow:none}
+  nav button:hover{background:#1e293b;color:#fff}
+  nav button.on{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-weight:600;box-shadow:0 6px 16px -6px rgba(99,102,241,.7)}
+  nav button .ic{display:inline-flex;align-items:center;justify-content:center;width:1.7rem;height:1.7rem;border-radius:8px;background:#1e293b;color:#a5b4fc;font-size:.8rem;font-weight:700;flex:none}
+  nav button.on .ic{background:rgba(255,255,255,.2);color:#fff}
+  .banner{grid-area:banner;background:#fff;border-bottom:1px solid var(--line);color:var(--mute);padding:.4rem 1.6rem;font-size:.78rem}
+  .banner code{background:#eef0f8;padding:.05rem .35rem;border-radius:5px}
+  header{grid-area:header;position:sticky;top:0;background:rgba(244,245,251,.85);backdrop-filter:blur(8px);color:var(--ink);box-shadow:none;border-bottom:1px solid var(--line);padding:.85rem 1.6rem}
+  header h1{font-size:1.15rem;font-weight:700;color:var(--ink)}
+  #session{font-size:.9rem;color:var(--ink)}
+  #session button{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:.35rem .8rem}
+  .rolechip{background:#eef2ff;color:#4338ca}
+  #who::before{content:"";display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:#94a3b8;margin-right:.45rem}
+  #roleTip{grid-area:tip;margin:0;max-width:1040px;width:100%;padding:1.2rem 1.6rem 0}
+  main{grid-area:main;max-width:1040px;width:100%;margin:0;padding:.4rem 1.6rem 3rem}
+  .hero{display:flex;flex-direction:column;gap:.9rem}
+  .hero h2{margin:0;font-size:1.5rem;font-weight:800;letter-spacing:-.01em}
+  .hero p{margin:0;color:var(--mute)}
+  .actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.9rem}
+  .action{all:unset;box-sizing:border-box;cursor:pointer;background:#fff;border:1px solid var(--line);border-radius:14px;padding:1rem 1.1rem;box-shadow:var(--card-shadow);display:flex;flex-direction:column;gap:.25rem;transition:transform .15s,border-color .15s,box-shadow .15s}
+  .action:hover{transform:translateY(-2px);border-color:#c7d2fe;box-shadow:0 14px 28px -14px rgba(79,70,229,.35)}
+  .action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .action b{font-size:.98rem}.action span{color:var(--mute);font-size:.85rem}
+  .action .ico{width:2rem;height:2rem;border-radius:10px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;margin-bottom:.4rem}
+  .flash{animation:flash 1.4s ease-out}
+  @keyframes flash{0%{box-shadow:0 0 0 4px rgba(99,102,241,.45)}100%{box-shadow:var(--card-shadow)}}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:1.3rem 1.5rem;margin:1.1rem 0;box-shadow:var(--card-shadow)}
+  .card h2{font-size:1.1rem;font-weight:700;margin:0 0 .35rem}
+  .hint{color:var(--mute);font-size:.88rem}
+  label{font-weight:600;font-size:.82rem;color:#334155;margin:.8rem 0 .3rem}
+  input,select,textarea{padding:.6rem .75rem;border:1px solid #d5d9e6;border-radius:10px;background:#fff;font-size:.95rem;transition:border-color .15s,box-shadow .15s}
+  input:focus,select:focus,textarea:focus{outline:0;border-color:#818cf8;box-shadow:0 0 0 4px rgba(99,102,241,.18)}
+  button{padding:.6rem 1.15rem;border-radius:10px;background:linear-gradient(135deg,#4f46e5,#6d28d9);font-weight:600;box-shadow:0 6px 14px -8px rgba(79,70,229,.8)}
+  button.sec{background:#fff;color:var(--ink);border:1px solid #d5d9e6;box-shadow:none}
+  button.danger{background:linear-gradient(135deg,#dc2626,#b91c1c);box-shadow:0 6px 14px -8px rgba(220,38,38,.8)}
+  .row-actions button{padding:.3rem .7rem;font-size:.8rem;box-shadow:none}
+  table{border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:.6rem}
+  th{background:#f8f9fd;text-transform:uppercase;font-size:.7rem;letter-spacing:.05em;color:var(--mute);padding:.6rem .8rem}
+  td{padding:.65rem .8rem;border-bottom:1px solid #f0f1f7}
+  tbody tr:last-child td{border-bottom:0}
+  .msg{border-radius:12px}
+  .gate{border-radius:14px;background:#fff;text-align:center;padding:1.6rem}
+  .secret{background:#fffbeb;border:1px solid #fcd34d;border-radius:12px}
+  .badge{border-radius:999px;padding:.35rem 1rem}
+  pre{border-radius:12px;background:#0f172a;color:#e2e8f0}
+  .step{background:linear-gradient(135deg,#6366f1,#8b5cf6)}
+  @media (max-width:860px){
+    body{grid-template-columns:1fr;grid-template-areas:"nav" "banner" "header" "tip" "main"}
+    nav{position:sticky;height:auto;flex-direction:row;overflow-x:auto;padding:.5rem;gap:.3rem}
+    nav::before,nav::after{display:none} nav button{width:auto;white-space:nowrap;padding:.5rem .7rem}
+    header{position:static} #roleTip,main,.banner{padding-left:.9rem;padding-right:.9rem}
+  }
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:200;padding:1rem}
+  .modal{background:#fff;border-radius:16px;padding:1.4rem 1.5rem;width:min(420px,100%);box-shadow:0 24px 60px -12px rgba(15,23,42,.5)}
+  .modal h2{margin:0 0 .3rem;font-size:1.1rem}
+</style>
+</head>
+<body>
+<div id="bar" aria-hidden="true"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<header>
+  <h1>Digitally signed driver's licence: test console</h1>
+  <div id="session"><span id="who">Not logged in</span><span id="rolechip" class="rolechip" style="display:none"></span><button id="logoutBtn" class="sec" style="display:none">Log out</button></div>
+</header>
+<nav id="tabs" role="tablist" aria-label="Sections"></nav>
+<div id="roleTip"></div>
+
+<main>
+<!-- ============ LOGIN ============ -->
+<section id="tab-login">
+  <div class="card" id="setupCard" style="display:none">
+    <h2>First-time set-up: create the first admin</h2>
+    <p class="hint">No admin exists yet. Enter the set-up key given to you by whoever installed this service. This page disappears for good once the first admin exists.</p>
+    <div class="grid">
+      <div><label for="sk">Set-up key</label><input id="sk" type="password" autocomplete="off"></div>
+      <div><label for="su">Admin username</label><input id="su" autocomplete="off" placeholder="e.g. akshat"></div>
+      <div><label for="sp">Password (12+ chars, upper case and a digit)</label><input id="sp" type="password" autocomplete="new-password"></div>
+      <div><label for="se">Email (login codes go here)</label><input id="se" type="email" autocomplete="off"></div>
+      <div><label for="sph">Phone (international format)</label><input id="sph" autocomplete="off" placeholder="+14165550123"></div>
+    </div>
+    <button id="setupBtn">Create first admin</button>
+    <div id="setupMsg" class="msg"></div>
+    <div id="setupSecret" class="secret" style="display:none"></div>
+  </div>
+  <div class="card">
+    <h2><span class="step">1</span> Log in</h2>
+    <p class="hint">Holders only need a password. Officers also type their 6-digit hourly code (ask your administrator).
+      Admins get two codes by email and SMS after the password, so keep your phone and email handy.
+      Admin accounts without contact details yet still use an authenticator code.</p>
+    <div class="grid">
+      <div><label for="u">Username</label><input id="u" autocomplete="username"></div>
+      <div><label for="p">Password</label><div class="pwwrap"><input id="p" type="password" autocomplete="current-password"><button type="button" class="sec" id="pwToggle" aria-label="Show password">Show</button></div></div>
+      <div><label for="totp">6-digit code (required for admin and officer)</label><input id="totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="from your authenticator"></div>
+    </div>
+    <button id="loginBtn">Log in</button>
+    <div id="otpBox" style="display:none;margin-top:1rem">
+      <h3 style="margin:.2rem 0">Enter both codes</h3>
+      <p class="hint" id="otpSent"></p>
+      <div class="grid">
+        <div><label for="eotp">Code from your email</label><input id="eotp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
+        <div><label for="potp">Code from your phone (SMS)</label><input id="potp" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      </div>
+      <button id="otpBtn">Verify and log in</button> <button id="otpResend" class="sec">Send new codes</button>
+    </div>
+    <div id="loginMsg" class="msg"></div>
+  </div>
+  <div class="card" style="display:none">
+    <details class="helper"><summary>Code helper (authenticator secret)</summary>
+    <p class="hint">Paste an authenticator secret to see the current 6-digit code. Admins use the 30-second code; officers use the 1-hour code. Handy when you did not scan the QR into an app.
+      Secrets typed here stay in this page only and vanish when you reload.</p>
+    <label for="hsecret">Authenticator secret</label><input id="hsecret" placeholder="e.g. MVHP3326Z5M72JEYI666WCZWJCJ5VJH6">
+    <div style="margin-top:.6rem">Admin code (30 seconds): <b class="mono" id="hcode" style="font-size:1.3rem">------</b> <span class="hint" id="hleft"></span></div>
+    <div style="margin-top:.4rem">Officer code (1 hour): <b class="mono" id="hcode1h" style="font-size:1.3rem">------</b> <span class="hint" id="hleft1h"></span></div>
+    </details>
+  </div>
+</section>
+
+<!-- ============ ADMIN ============ -->
+<section id="tab-admin">
+  <div class="gate" id="gate-admin">Log in as an <b>admin</b> to use this tab.</div>
+  <div id="body-admin" style="display:none">
+    <div class="card">
+      <h2>Create an admin or officer account</h2>
+      <p class="hint">Officers issue and revoke licences; admins manage accounts, keys and the audit log. The authenticator secret is shown once.</p>
+      <div class="grid">
+        <div><label for="orole">Role</label><select id="orole"><option value="officer">officer</option><option value="admin">admin</option></select></div>
+        <div><label for="ou">Username</label><input id="ou" value="officer.test"></div>
+        <div><label for="op">Password (12+ chars, upper case and a digit)</label><input id="op" value="Officer-Passw0rd-1"></div>
+      </div>
+      <div class="grid" id="contactFields" style="display:none">
+        <div><label for="oe">Email (login codes are sent here)</label><input id="oe" type="email" autocomplete="off" placeholder="name@example.org"></div>
+        <div><label for="oph">Phone for SMS codes (international format)</label><input id="oph" autocomplete="off" placeholder="+14165550123"></div>
+      </div>
+      <button id="mkOfficer">Create account</button>
+      <div id="officerMsg" class="msg"></div>
+      <div id="officerSecret" class="secret" style="display:none"></div>
+    </div>
+
+    <div class="card">
+      <h2>My login contacts</h2>
+      <p class="hint">Your admin login codes go to this email and phone at every login. Changing them needs your password; the change applies from your next login.</p>
+      <div class="grid">
+        <div><label for="me">My email</label><input id="me" type="email" autocomplete="off" placeholder="name@example.org"></div>
+        <div><label for="mph">My phone (international format)</label><input id="mph" autocomplete="off" placeholder="+14165550123"></div>
+      </div>
+      <button id="mkContacts" class="sec">Save my contacts</button>
+      <div id="contactsMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Accounts</h2>
+      <p class="hint">Admins and officers. Reset the authenticator for someone who lost their phone, or switch an account off (their sessions end at once).</p>
+      <button id="usersLoad" class="sec">Refresh list</button>
+      <div id="usersMsg" class="msg"></div>
+      <div id="usersSecret" class="secret" style="display:none"></div>
+      <div id="usersTable" style="overflow:auto"></div>
+    </div>
+
+    <div class="card">
+      <h2>Rotate the issuing signing key</h2>
+      <p class="hint">The Root CA key stays offline. Step 1: make a new key and a CSR here. Step 2: sign the CSR on the offline machine
+        (<span class="mono">python scripts/sign_csr.py --csr request.csr.pem --root-cert keys/root.pem --root-key root.key.pem --out issuing.cert.pem</span>).
+        Step 3: paste the certificate below. New licences then use the new key; older ones keep verifying.</p>
+      <div id="sk-active" class="hint"></div>
+      <button id="skNew">1. Generate new key + CSR</button>
+      <div id="skCsrBox" style="display:none">
+        <label for="skCsr">CSR (give this to the offline Root CA)</label>
+        <textarea id="skCsr" rows="6" readonly></textarea>
+        <button id="skCsrDl" class="sec">Download request.csr.pem</button>
+      </div>
+      <label for="skReq">Pending request</label><select id="skReq"></select>
+      <label for="skCert">3. Certificate signed by the Root CA (PEM)</label>
+      <textarea id="skCert" rows="6" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+      <button id="skAct">Activate certificate</button>
+      <button id="skCancel" class="sec">Cancel selected request</button>
+      <div id="skMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Audit trail</h2>
+      <div class="grid">
+        <div><label for="af-action">Action</label><input id="af-action" placeholder="e.g. DOCUMENT_ISSUED"></div>
+        <div><label for="af-actor">Actor username</label><input id="af-actor"></div>
+        <div><label for="af-doc">Document id</label><input id="af-doc"></div>
+        <div><label for="af-limit">Rows</label><input id="af-limit" type="number" value="25" min="1" max="1000"></div>
+      </div>
+      <button id="auditLoad">Search</button>
+      <button id="auditVerify" class="sec">Verify hash chain</button>
+      <button id="auditAnchor" class="sec">Anchor head with timestamp</button>
+      <button id="auditExport" class="sec">Download full log (.jsonl)</button>
+      <div id="auditMsg" class="msg"></div>
+      <div id="auditTable" style="overflow:auto"></div>
+    </div>
+
+    <div class="card">
+      <h2>Revoke an issuing key</h2>
+      <p class="hint">Emergency action. Documents timestamped before the revocation stay valid, but this service stops issuing
+        new licences with that key. Type <b>REVOKE</b> to enable the button.</p>
+      <label for="kid">Key id (kid)</label><select id="kid"></select>
+      <label for="kconfirm">Type REVOKE to confirm</label><input id="kconfirm" autocomplete="off">
+      <button id="keyRevoke" class="danger" disabled>Revoke key</button>
+      <div id="keyMsg" class="msg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OFFICER ============ -->
+<section id="tab-officer">
+  <div class="gate" id="gate-officer">Log in as an <b>officer</b> to use this tab. (An admin can create one in the Admin tab.)</div>
+  <div id="body-officer" style="display:none">
+    <div class="card">
+      <h2>Issue a document</h2>
+      <div class="grid">
+        <div><label for="dtype">Document type</label><select id="dtype">
+          <option value="DRIVERS_LICENCE">Driver's licence</option><option value="PASSPORT">Passport</option>
+          <option value="NATIONAL_ID">National ID card</option><option value="HEALTH_CARD">Health card</option></select></div>
+        <div><label for="hid">Existing holder id (optional)</label><input id="hid" placeholder="attach to a holder who already has an account"></div>
+      </div>
+      <div class="grid">
+        <div><label for="fn">Family name</label><input id="fn" value="Doe"></div>
+        <div><label for="gn">Given names</label><input id="gn" value="Jane Marie"></div>
+        <div><label for="dob">Date of birth (YYYY-MM-DD)</label><input id="dob" value="1998-04-12"></div>
+        <div data-for="DRIVERS_LICENCE"><label for="cls">Licence classes (comma separated)</label><input id="cls" value="G"></div>
+        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label for="sex">Sex</label><select id="sex"><option value="">(not stated)</option><option>F</option><option>M</option><option>X</option></select></div>
+        <div data-for="DRIVERS_LICENCE"><label for="hgt">Height (cm)</label><input id="hgt" type="number" min="50" max="260" placeholder="optional"></div>
+        <div data-for="DRIVERS_LICENCE"><label for="eye">Eye colour</label><select id="eye"><option value="">(not stated)</option></select></div>
+        <div><label for="issd">Issue date (optional)</label><input id="issd" placeholder="YYYY-MM-DD"></div>
+        <div><label for="expd">Expiry date (optional)</label><input id="expd" placeholder="YYYY-MM-DD"></div>
+      </div>
+      <div data-for="DRIVERS_LICENCE"><label>Conditions</label><div class="checks" id="conds"></div></div>
+      <div class="grid" data-for="PASSPORT">
+        <div><label for="nat">Nationality (2 letters)</label><input id="nat" value="XX" maxlength="2"></div>
+        <div><label for="pob">Place of birth</label><input id="pob" value="Sampletown"></div>
+      </div>
+      <div class="grid" data-for="HEALTH_CARD">
+        <div><label for="hreg">Region</label><input id="hreg" value="Demo Province"></div>
+      </div>
+      <div class="grid" data-for="DRIVERS_LICENCE NATIONAL_ID">
+        <div><label for="st">Street</label><input id="st" value="123 Example Street, Unit 4"></div>
+        <div><label for="city">City</label><input id="city" value="Sampletown"></div>
+        <div><label for="reg">Region</label><input id="reg" value="Demo Province"></div>
+        <div><label for="pc">Postal code</label><input id="pc" value="A1A 1A1"></div>
+        <div><label for="cc">Country (2 letters)</label><input id="cc" value="XX" maxlength="2"></div>
+      </div>
+      <label for="photo">Photo (JPEG or PNG, up to 2 MB)</label>
+      <div class="vwrap"><div style="flex:1;min-width:240px"><input id="photo" type="file" accept="image/jpeg,image/png">
+        <button id="samplePhoto" class="sec">Use a sample photo</button></div><img id="photoPrev" alt="" style="display:none"></div>
+      <button id="issueBtn">Issue document</button>
+      <div id="issueMsg" class="msg"></div>
+      <div id="issueOut"></div>
+    </div>
+
+    <div class="card">
+      <h2>Look up or revoke a document</h2>
+      <label for="lk">Document id</label>
+      <div style="display:flex;gap:.5rem"><input id="lk" placeholder="paste a doc id, or pick one below"><select id="lkpick" style="max-width:260px"><option value="">Issued in this session</option></select></div>
+      <button id="lkBtn">Look up</button>
+      <div id="lkOut" style="margin-top:.6rem"></div>
+      <div id="revokeBox" style="display:none">
+        <label for="rreason">Revoke reason</label>
+        <select id="rreason"><option>LOST</option><option>STOLEN</option><option>SUSPENDED</option><option>DATA_ERROR</option><option>SUPERSEDED</option></select>
+        <button id="revokeBtn" class="danger">Revoke this licence</button>
+        <button id="reissueBtn" class="sec">New activation code for the holder</button>
+        <button id="attachBtn" class="sec">Issue another document for this holder</button>
+        <div id="reissueOut" class="secret" style="display:none"></div>
+      </div>
+      <div id="lkMsg" class="msg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOLDER ============ -->
+<section id="tab-holder">
+  <div class="card">
+    <h2>Activate a holder account</h2>
+    <p class="hint">The officer gives the holder a one-time activation code when issuing. Choose a username and password to claim it.</p>
+    <div class="grid">
+      <div><label for="ac">Activation code</label><input id="ac"></div>
+      <div><label for="hu">Choose a username</label><input id="hu" autocomplete="username"></div>
+      <div><label for="hp">Choose a password</label><input id="hp" type="password" autocomplete="new-password"></div>
+    </div>
+    <button id="activateBtn">Activate and log in</button>
+    <div id="activateMsg" class="msg"></div>
+  </div>
+  <div class="gate" id="gate-holder">Log in as a <b>holder</b> to see your documents.</div>
+  <div class="card" id="body-holder" style="display:none">
+    <h2>My documents</h2>
+    <div id="myDocs"></div>
+    <div id="holderMsg" class="msg"></div>
+  </div>
+</section>
+
+<!-- ============ MY KEYS ============ -->
+<section id="tab-keys">
+  <div class="gate" id="gate-keys">Log in (any role) to manage your personal keys.</div>
+  <div id="body-keys" style="display:none">
+    <div class="card">
+      <h2>Change my password</h2>
+      <p class="hint">You will be logged out everywhere and must log in again. 12+ characters with a capital letter and a digit.</p>
+      <div class="grid">
+        <div><label for="cpo">Current password</label><input id="cpo" type="password" autocomplete="current-password"></div>
+        <div><label for="cpn">New password</label><input id="cpn" type="password" autocomplete="new-password"></div>
+        <div><label for="cpn2">New password again</label><input id="cpn2" type="password" autocomplete="new-password"></div>
+      </div>
+      <button id="cpBtn">Change password</button>
+      <div id="cpMsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <h2>Make a key pair for me</h2>
+      <p class="hint">The private key is encrypted with the passphrase you type and shown <b>once</b>. The server keeps only the public key.</p>
+      <div class="grid">
+        <div><label for="mkAlgo">Algorithm</label><select id="mkAlgo"><option value="ed25519">Ed25519</option><option value="p256">P-256</option></select></div>
+        <div><label for="mkLabel">Label</label><input id="mkLabel" value="my laptop" maxlength="64"></div>
+        <div><label for="mkPass">Passphrase (12+ chars)</label><input id="mkPass" type="password" autocomplete="new-password"></div>
+      </div>
+      <button id="mkGen">Generate</button>
+      <div id="mkMsg" class="msg"></div>
+      <div id="mkPriv" class="secret" style="display:none"></div>
+    </div>
+    <div class="card">
+      <h2>Register a public key I already have</h2>
+      <label for="rgLabel">Label</label><input id="rgLabel" value="my key" maxlength="64">
+      <label for="rgPem">Public key (PEM). Ed25519, P-256 or RSA 3072+. Never paste a private key.</label>
+      <textarea id="rgPem" rows="5" placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
+      <button id="rgBtn">Register</button>
+      <div id="rgMsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <h2>My keys</h2>
+      <button id="mkList" class="sec">Refresh</button>
+      <div id="mkTable" style="overflow:auto"></div>
+      <div id="mkListMsg" class="msg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ VERIFY ============ -->
+<section id="tab-verify">
+  <div class="card">
+    <h2>Verify a document (no login needed)</h2>
+    <p class="hint">Upload the signed PDF or a picture of the QR code (either box accepts both), scan it with the camera, or paste the signed text. Nothing is stored and nothing is logged.</p>
+    <div class="grid">
+      <div><label for="vpdf">Signed PDF</label><input id="vpdf" type="file" accept="application/pdf,image/*"><button id="vPdfBtn">Verify PDF</button></div>
+      <div><label for="vqr">QR code image</label><input id="vqr" type="file" accept="image/*,application/pdf"><button id="vQrBtn">Verify QR image</button></div>
+    </div>
+    <div class="camcard">
+      <h3 style="font-size:1rem;margin:.2rem 0">Scan with your camera</h3>
+      <p class="hint">Hold a printed or on-screen QR code in front of the camera. It is decoded on your device and only the signed data is sent to be checked.</p>
+      <div class="camwrap" id="camwrap" style="display:none"><video id="camvid" playsinline muted></video><div class="camframe"></div></div>
+      <canvas id="camcv" style="display:none"></canvas>
+      <button id="camStart">Start camera</button> <button id="camStop" class="sec" style="display:none">Stop camera</button>
+      <div class="hint" id="camMsg"></div>
+    </div>
+    <label for="vjws">Or paste the signed text (JWS) or the QR data (base64)</label>
+    <textarea id="vjws" rows="3"></textarea>
+    <button id="vJwsBtn">Verify pasted text</button>
+  </div>
+  <div id="vresult"></div>
+</section>
+
+<!-- ============ PUBLIC ============ -->
+<section id="tab-public">
+  <div class="card">
+    <h2>Service health</h2>
+    <button id="pHealth">Check health</button><div id="pHealthOut" style="margin-top:.6rem"></div>
+  </div>
+  <div class="card">
+    <h2>Revocation list</h2>
+    <p class="hint">The signed list of revoked documents that verifiers download. It never says who a document belongs to.</p>
+    <button id="pStatus">Load revocation list</button><div id="pStatusOut" style="margin-top:.6rem"></div>
+  </div>
+  <div class="card">
+    <h2>Trusted keys</h2>
+    <p class="hint">The root certificate fingerprint and the issuing keys a verifier should trust.</p>
+    <button id="pKeys">Load trusted keys</button><div id="pKeysOut" style="margin-top:.6rem"></div>
+  </div>
+  <div class="card">
+    <h2>Timestamp proof for a document</h2>
+    <label for="tsid">Document id</label><input id="tsid">
+    <button id="pTs">Look up timestamp</button><div id="pTsOut" style="margin-top:.6rem"></div>
+  </div>
+</section>
+</main>
+
+<script src="/ui/jsqr.js"></script>
+<script src="/ui/app.js"></script>
+</body>
+</html>

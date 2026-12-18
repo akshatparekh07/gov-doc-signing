@@ -1,0 +1,20 @@
+{
+  "name": "Document Check - Demo Government Authority",
+  "short_name": "DocCheck",
+  "description": "Check signed documents by QR code and keep your own in a secure wallet. SPECIMEN / DEMO.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5fb",
+  "theme_color": "#2d3a8f",
+  "icons": [
+    {"src": "/site/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/site/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/site/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Scan a QR code", "url": "/#/scan"},
+    {"name": "My documents", "url": "/#/wallet"}
+  ]
+}
