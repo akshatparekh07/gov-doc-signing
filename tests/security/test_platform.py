@@ -113,7 +113,7 @@ def test_holder_cannot_read_other_holders_pdf(client, officer, issued, holder, a
     second = issue(client, officer).json()
     client.post("/api/v1/auth/holder/activate", json={
         "activation_code": second["activation_code"], "username": "bob.holder", "password": "Holder-Passw0rd-2"})
-    bob = actors.login("bob.holder", "Holder-Passw0rd-2")
+    bob = actors.login("bob.holder", "Holder-Passw0rd-2", second["activation_code"])
     r = client.get(f"/api/v1/holder/documents/{issued['doc_id']}/pdf", headers=bob)
     assert r.status_code == 404
     assert r.json()["detail"] == client.get(
@@ -171,13 +171,15 @@ def test_lockout_after_five_failures(client, ctx, actors, clock):
 
 
 def test_refresh_rotation_and_reuse_detection(client, holder, actors, issued):
-    r = client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": "Holder-Passw0rd-1"}).json()
+    r = client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": "Holder-Passw0rd-1",
+                                                  "secret_key": issued["activation_code"]}).json()
     a = client.post("/api/v1/auth/refresh", json={"refresh_token": r["refresh_token"]})
     assert a.status_code == 200 and a.json()["refresh_token"] != r["refresh_token"]
     # reusing the rotated token is treated as theft: the whole family dies
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": r["refresh_token"]}).status_code == 401
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": a.json()["refresh_token"]}).status_code == 401
-    b = client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": "Holder-Passw0rd-1"}).json()
+    b = client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": "Holder-Passw0rd-1",
+                                                  "secret_key": issued["activation_code"]}).json()
     h = {"Authorization": f"Bearer {b['access_token']}"}
     assert client.post("/api/v1/auth/logout", headers=h, json={"refresh_token": b["refresh_token"]}).status_code == 204
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": b["refresh_token"]}).status_code == 401
@@ -366,3 +368,18 @@ class TestHourlyOfficerCode:
             clock.advance(seconds=3601)
             nxt = c.post("/api/v1/auth/login", json={"username": "officer.hr", "password": "Str0ng-Passw0rd!x"}).json()
             assert c.post("/api/v1/auth/mfa/verify", json={"mfa_token": nxt["mfa_token"], "code": right}).status_code == 401
+
+
+def test_holder_login_needs_their_own_secret_key(client, officer, issued, holder, actors):
+    """A holder's password alone is not enough, and another holder's secret key does not work either."""
+    from tests.conftest import issue
+    second = issue(client, officer, {"family_name": "Other"}).json()
+    assert client.post("/api/v1/auth/holder/activate", json={
+        "activation_code": second["activation_code"], "username": "bob.key", "password": "Holder-Passw0rd-2"}).status_code == 201
+    pw = {"username": "jane.holder", "password": "Holder-Passw0rd-1"}
+    assert client.post("/api/v1/auth/login", json=pw).status_code == 401
+    wrong = client.post("/api/v1/auth/login", json={**pw, "secret_key": second["activation_code"]})
+    assert wrong.status_code == 401 and wrong.json()["detail"] == "invalid credentials"
+    assert client.post("/api/v1/auth/login", json={**pw, "secret_key": issued["activation_code"]}).status_code == 200
+    # officers do not need a secret key
+    assert client.post("/api/v1/auth/login", json={"username": "officer.smith", "password": "Str0ng-Passw0rd!x"}).status_code == 200

@@ -59,10 +59,35 @@ class IssueResult:
     pdf_download_path: str
     qr_version: int
     doc_type: str = "DRIVERS_LICENCE"
+    key_sent_to: str | None = None  # masked phone the secret key was texted to (then it is not shown to staff)
+
+
+def _deliver_key(ctx, phone: str | None, code: str, holder_id: str, request_id: str | None) -> str | None:
+    """Text the holder's secret key to the phone on the document, like an OTP.
+
+    Returns the masked phone when it was sent. Returns None when there is no phone or delivery is not set up or
+    failed; the caller then shows the key once to the officer instead, so the holder is never locked out.
+    """
+    from app.auth.service import mask_phone
+    notifier = ctx.auth.notifier
+    if not phone or not notifier.can_send():
+        return None
+    try:
+        notifier.send_secret_key(phone, code)
+    except ServiceUnavailable:
+        ctx.audit.log("SECRET_KEY_SEND_FAILED", "FAILURE", actor={"user_id": holder_id, "role": "holder"},
+                      request_id=request_id)
+        return None
+    ctx.audit.log("SECRET_KEY_SENT", actor={"user_id": holder_id, "role": "holder"}, request_id=request_id,
+                  details={"channel": "phone"})
+    return mask_phone(phone)
 
 
 def _iso(t: dt.datetime) -> str:
     return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+LIFETIME = dt.timedelta(days=36500)  # activation codes do not expire; one holder, one secret key for life
 
 
 class IssuanceService:
@@ -113,12 +138,25 @@ class IssuanceService:
         issue_date = data.issue_date or today
         expiry = data.expiry_date or add_years(issue_date, spec.default_years)
         try:
-            photo, photo_hash = normalise_photo(photo_raw)
+            photo, photo_hash = normalise_photo(photo_raw, ctx.settings.photo_checks)
         except PhotoError as e:
             raise Unprocessable(str(e), "INVALID_PHOTO") from e
+        holder_phone = None
+        if getattr(data, "holder_phone", None):
+            from app.auth.service import clean_phone
+            holder_phone = clean_phone(data.holder_phone)
+        if ctx.settings.disclosure_mode == "consent":
+            has_phone = holder_phone is not None
+            if data.holder_id and not has_phone:
+                with ctx.session() as s0:
+                    h0 = s0.get(User, data.holder_id)
+                    has_phone = bool(h0 and h0.phone)
+            if not has_phone:
+                raise Unprocessable("holder_phone is required: the holder's consent code is sent to this number "
+                                    "when someone asks for the full details", "HOLDER_PHONE_REQUIRED")
         licence_number = new_document_number(spec.prefix)
         try:
-            fields = data.model_dump(exclude={"holder_id", "issue_date", "expiry_date"})
+            fields = data.model_dump(exclude={"holder_id", "holder_phone", "issue_date", "expiry_date"})
             subject = spec.subject_model(**{spec.number_field: licence_number, **fields,
                                             "issue_date": issue_date, "expiry_date": expiry})
         except ValidationError as e:
@@ -166,15 +204,17 @@ class IssuanceService:
                 h = s.get(User, holder_id)
                 if h is None or h.role != "holder" or not h.active:
                     raise NotFound("holder not found")
+                if holder_phone:
+                    h.phone = holder_phone
             else:
-                h = User(role="holder", active=True)
+                h = User(role="holder", active=True, phone=holder_phone)
                 s.add(h)
                 s.flush()
                 holder_id = h.id
-                code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(3))
+                code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(4))
                 s.add(ActivationCode(
                     holder_id=holder_id, code_hash=hashlib.sha256(code.encode()).hexdigest(),
-                    expires_at=ctx.now() + dt.timedelta(seconds=ctx.settings.activation_ttl_s)))
+                    expires_at=ctx.now() + LIFETIME))
             pdf_name, photo_name = f"{doc_id}.pdf.enc", f"{doc_id}.photo.enc"
             ctx.vault.put(pdf_name, pdf)
             ctx.vault.put(photo_name, photo)
@@ -201,8 +241,10 @@ class IssuanceService:
             "tsa": st.tsa, "tst_serial": str(st.info.serial), "tst_gen_time": _iso(st.info.gen_time),
             **extra})
 
-        return IssueResult(doc_id, licence_number, holder_id, code, signer.kid, st.tsa, _iso(st.info.gen_time),
-                           f"/api/v1/holder/documents/{doc_id}/pdf", qr_ver, doc_type)
+        sent_to = _deliver_key(ctx, holder_phone, code, holder_id, request_id) if code else None
+        return IssueResult(doc_id, licence_number, holder_id, None if sent_to else code, signer.kid, st.tsa,
+                           _iso(st.info.gen_time), f"/api/v1/holder/documents/{doc_id}/pdf", qr_ver, doc_type,
+                           key_sent_to=sent_to)
 
     # ------------------------------------------------------------------
     def revoke(self, officer: dict, doc_id: str, reason: str, request_id: str | None) -> dict:
@@ -243,13 +285,15 @@ class IssuanceService:
                 raise Unprocessable("this document is revoked", "DOCUMENT_REVOKED")
             dtype = d.doc_type
             h = s.get(User, d.holder_id)
+            hid, hphone = (h.id, h.phone) if h is not None else (None, None)
             if h is None or h.password_hash is not None:
                 raise Conflict("the holder has already activated an account", "ALREADY_ACTIVATED")
             for old in s.execute(select(ActivationCode).where(ActivationCode.holder_id == h.id,
                                                               ActivationCode.used.is_(False))).scalars():
                 old.used = True
-            code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(3))
-            exp = ctx.now() + dt.timedelta(seconds=ctx.settings.activation_ttl_s)
+                old.revoked = True
+            code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(4))
+            exp = ctx.now() + LIFETIME
             s.add(ActivationCode(holder_id=h.id, code_hash=hashlib.sha256(code.encode()).hexdigest(),
                                  expires_at=exp))
             s.commit()
@@ -257,7 +301,9 @@ class IssuanceService:
             "user_id": officer["user_id"], "username": officer["username"], "role": officer["role"],
             "mfa": True, "source_ip": officer.get("ip")},
             target={"doc_id": doc_id, "doc_type": dtype}, request_id=request_id)
-        return {"doc_id": doc_id, "activation_code": code, "expires_at": _iso(exp)}
+        sent_to = _deliver_key(ctx, hphone, code, hid, request_id)
+        return {"doc_id": doc_id, "activation_code": None if sent_to else code, "secret_key_sent_to": sent_to,
+                "expires_at": _iso(exp)}
 
     def metadata(self, doc_id: str) -> dict:
         with self.ctx.session() as s:

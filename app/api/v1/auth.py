@@ -12,6 +12,7 @@ class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(max_length=100)
     password: str = Field(max_length=256)
+    secret_key: str | None = Field(default=None, max_length=64)  # required for holders
 
 
 class MfaIn(BaseModel):
@@ -37,12 +38,30 @@ class ActivateIn(BaseModel):
     activation_code: str = Field(max_length=64)
     username: str = Field(max_length=64)
     password: str = Field(max_length=256)
+    challenge_id: str | None = Field(default=None, max_length=64)  # from /holder/activate/start
+    otp: str | None = Field(default=None, max_length=10)  # the code texted to the holder's phone
+
+
+class ActivateStartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    activation_code: str = Field(max_length=64)
+
+
+class UsernameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(max_length=100)
+
+
+class DocLoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_number: str = Field(max_length=40)
+    secret_key: str = Field(max_length=64)
 
 
 @router.post("/login")
 @limiter.limit("10/minute")
 def login(request: Request, body: LoginIn, ctx=Depends(get_ctx)):
-    return ctx.auth.login(body.username, body.password, request.state.request_id, client_ip(request))
+    return ctx.auth.login(body.username, body.password, request.state.request_id, client_ip(request), body.secret_key)
 
 
 @router.post("/mfa/verify")
@@ -98,4 +117,26 @@ def setup_first_admin(request: Request, body: FirstAdminIn, ctx=Depends(get_ctx)
 @router.post("/holder/activate", status_code=201)
 @limiter.limit("5/minute")
 def activate(request: Request, body: ActivateIn, ctx=Depends(get_ctx)):
-    return ctx.auth.activate_holder(body.activation_code, body.username, body.password)
+    return ctx.auth.activate_holder(body.activation_code, body.username, body.password, body.challenge_id, body.otp)
+
+
+@router.post("/holder/activate/start")
+@limiter.limit("5/minute")
+def activate_start(request: Request, body: ActivateStartIn, ctx=Depends(get_ctx)):
+    """Step 1 of activation: check the code and text a one-time code to the phone number on the document."""
+    return ctx.auth.activation_start(body.activation_code, request.state.request_id, client_ip(request))
+
+
+@router.post("/username-status")
+@limiter.limit("20/minute")
+def username_status(request: Request, body: UsernameIn, ctx=Depends(get_ctx)):
+    """Does an account with this username exist? Lets the page say 'log in' or 'activate'."""
+    return ctx.auth.username_status(body.username)
+
+
+@router.post("/holder/doc-login/start")
+@limiter.limit("5/minute")
+def doc_login_start(request: Request, body: DocLoginIn, ctx=Depends(get_ctx)):
+    """Holder login with the document number and secret key; a phone code then finishes it (/mfa/verify)."""
+    return ctx.auth.doc_login_start(body.document_number, body.secret_key, request.state.request_id,
+                                    client_ip(request))

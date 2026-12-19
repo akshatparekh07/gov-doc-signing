@@ -30,7 +30,7 @@ def test_each_type_issues_downloads_and_verifies(client, officer, actors, doc_ty
     holder = client.post("/api/v1/auth/holder/activate", json={
         "activation_code": body["activation_code"], "username": "pp.holder", "password": "Holder-Passw0rd-1"})
     assert holder.status_code == 201
-    hdr = actors.login("pp.holder", "Holder-Passw0rd-1")
+    hdr = actors.login("pp.holder", "Holder-Passw0rd-1", body["activation_code"])
     pdf = get_pdf(client, hdr, body["doc_id"])
     v = client.post("/api/v1/verify/pdf", files={"file": ("d.pdf", pdf, "application/pdf")}).json()
     assert v["result"] in ("VALID", "VALID_WITH_WARNINGS"), v
@@ -53,7 +53,7 @@ def test_one_holder_many_separate_documents(client, officer, actors):
         assert r.status_code == 201, r.text
         assert r.json()["holder_id"] == hid and r.json()["activation_code"] is None
         ids[r.json()["doc_id"]] = doc_type
-    hdr = actors.login("multi.holder", "Holder-Passw0rd-1")
+    hdr = actors.login("multi.holder", "Holder-Passw0rd-1", code)
     docs = client.get("/api/v1/holder/documents", headers=hdr).json()["documents"]
     assert {d["doc_id"]: d["doc_type"] for d in docs} == ids
     # revoking the passport leaves the other three valid
@@ -99,7 +99,7 @@ def test_files_in_the_wrong_box_and_messy_pasted_text_still_verify(client, offic
     body = issue_doc(client, officer, "PASSPORT", PASSPORT).json()
     client.post("/api/v1/auth/holder/activate", json={"activation_code": body["activation_code"],
                                                       "username": "box.holder", "password": "Holder-Passw0rd-1"})
-    hdr = actors.login("box.holder", "Holder-Passw0rd-1")
+    hdr = actors.login("box.holder", "Holder-Passw0rd-1", body["activation_code"])
     pdf = get_pdf(client, hdr, body["doc_id"])
     png = client.get(f"/api/v1/holder/documents/{body['doc_id']}/qr?kind=offline", headers=hdr).content
     # PDF put in the QR-image box

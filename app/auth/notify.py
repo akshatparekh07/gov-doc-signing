@@ -10,6 +10,7 @@ import base64
 import logging
 import smtplib
 import ssl
+import sys
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
@@ -64,6 +65,53 @@ class Notifier:
         except Exception as e:  # network/provider errors: never leak details to the caller
             log.error("OTP delivery failed: %s", type(e).__name__)
             raise ServiceUnavailable("Could not send the login codes. Try again shortly.", "OTP_SEND_FAILED") from e
+
+    def send_phone_code(self, phone: str, code: str, ttl_s: int, telegram_chat_id: str | None = None,
+                        purpose: str = "consent") -> None:
+        """One code to a holder's phone (consent to show their details to an officer)."""
+        life = f"{ttl_s // 60} minutes" if ttl_s >= 120 else f"{ttl_s} seconds"
+        if purpose == "consent":
+            msg = (f"Gov-Doc: an officer asks to see your full document details. Code: {code}. Valid {life}. "
+                   "Only read it out if you are happy to show them. Never share it otherwise.")
+        else:
+            msg = f"Gov-Doc {purpose} code: {code}. Valid {life}. Never share it with anyone."
+        if self.s.otp_console_mode:
+            log.warning("CONSENT CODE (console mode, DEV ONLY) phone=%s code=%s", phone, code)
+            return
+        try:
+            if self.telegram_ready and telegram_chat_id:
+                self._telegram(telegram_chat_id, msg)
+            elif self.sms_ready:
+                self._sms(phone, msg)
+            else:
+                raise ServiceUnavailable("SMS delivery is not configured", "OTP_NOT_CONFIGURED")
+        except ServiceUnavailable:
+            raise
+        except Exception as e:
+            log.error("consent code delivery failed: %s", type(e).__name__)
+            raise ServiceUnavailable("Could not send the code to the holder. Try again shortly.",
+                                     "OTP_SEND_FAILED") from e
+
+    def send_secret_key(self, phone: str, key: str, telegram_chat_id: str | None = None) -> None:
+        """Text a new holder their secret key (activation code), like an OTP. Raises ServiceUnavailable on failure."""
+        msg = (f"Gov-Doc: your secret key is {key}. Use it to activate your account and every time you log in. "
+               "Keep it private. Staff will never ask you for it.")
+        if self.s.otp_console_mode:
+            # The key lasts for life, so it goes to the terminal only and is never written to the log files.
+            print(f"SECRET KEY (console mode, DEV ONLY) phone={phone} key={key}", file=sys.stderr, flush=True)
+            return
+        try:
+            if self.telegram_ready and telegram_chat_id:
+                self._telegram(telegram_chat_id, msg)
+            elif self.sms_ready:
+                self._sms(phone, msg)
+            else:
+                raise ServiceUnavailable("SMS delivery is not configured", "OTP_NOT_CONFIGURED")
+        except ServiceUnavailable:
+            raise
+        except Exception as e:
+            log.error("secret key delivery failed: %s", type(e).__name__)
+            raise ServiceUnavailable("Could not text the secret key.", "OTP_SEND_FAILED") from e
 
     def _email(self, to: str, subject: str, body: str) -> None:
         m = EmailMessage()

@@ -42,7 +42,8 @@ def _add_missing_columns(engine: Engine) -> None:
     from sqlalchemy import inspect, text
     insp = inspect(engine)
     want = {"users": {"email": "VARCHAR(254)", "phone": "VARCHAR(20)",
-                      "telegram_chat_id": "VARCHAR(24)"}}
+                      "telegram_chat_id": "VARCHAR(24)"},
+            "activation_codes": {"revoked": "BOOLEAN DEFAULT 0"}}
     with engine.begin() as cx:
         for table, cols in want.items():
             have = {c["name"] for c in insp.get_columns(table)}

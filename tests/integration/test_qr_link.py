@@ -14,7 +14,7 @@ def _holder(client, actors, officer, name="lk.holder"):
     b = issue(client, officer).json()
     client.post("/api/v1/auth/holder/activate", json={"activation_code": b["activation_code"],
                                                       "username": name, "password": HOLDER_PW})
-    return b, actors.login(name, HOLDER_PW)
+    return b, actors.login(name, HOLDER_PW, b["activation_code"])
 
 
 def _link(client, hdr, doc_id):

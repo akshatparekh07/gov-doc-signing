@@ -98,6 +98,8 @@ class AppContext:
         self.userkeys = UserKeyService(self)
         from app.auth.service import AuthService  # late import: needs ctx.settings
         self.auth = AuthService(self)
+        from app.services.consent import ConsentService
+        self.consent = ConsentService(self)
 
     # -- helpers --------------------------------------------------------------------
     def now(self) -> dt.datetime:

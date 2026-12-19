@@ -13,6 +13,7 @@ const VERDICT = {
   UNKNOWN_ISSUER: ['bad', 'shieldx', 'Unknown issuer', 'This was not signed by a trusted issuing key.'],
   TIMESTAMP_INVALID: ['bad', 'shieldx', 'Time stamp problem', 'The independent time stamp could not be confirmed.'],
   PHOTO_MISMATCH: ['bad', 'shieldx', 'Photo was changed', 'The photo does not match what was signed.'],
+  PDF_ALTERED: ['bad', 'shieldx', 'This PDF was altered', 'The file was changed after it was issued. Do not trust it.'],
   MALFORMED: ['bad', 'alert', 'Could not read this', 'This is not a document we can check. Make sure you scanned the QR code on the document itself.'],
 };
 const CHECKS = {

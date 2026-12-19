@@ -112,7 +112,7 @@ def test_officer_code_is_admin_only_needs_password_and_is_audited(client, admin,
 def test_first_admin_setup_from_website_is_one_time_and_key_protected(client, ctx):
     ctx.settings.setup_token = "k" * 32
     assert client.get("/api/v1/auth/setup/status").json() == {"setup_needed": True}
-    body = {"username": "akshat", "password": PW, "email": "a@example.org", "phone": "+14165550123"}
+    body = {"username": "chiefadmin", "password": PW, "email": "a@example.org", "phone": "+14165550123"}
     bad = client.post("/api/v1/auth/setup/first-admin", json={**body, "setup_key": "wrong" * 8})
     assert bad.status_code == 401
     ok = client.post("/api/v1/auth/setup/first-admin", json={**body, "setup_key": "k" * 32})
@@ -127,14 +127,16 @@ def test_setup_is_off_without_a_long_token(client, ctx):
     assert client.get("/api/v1/auth/setup/status").json() == {"setup_needed": False}
 
 
-def test_change_own_password(client, holder):
+def test_change_own_password(client, holder, issued):
     old, new = "Holder-Passw0rd-1", "New-Passw0rd-xyz1"
     url = "/api/v1/me/password"
     assert client.post(url, headers=holder, json={"current_password": "wrong-password-X1", "new_password": new}).status_code == 401
     assert client.post(url, headers=holder, json={"current_password": old, "new_password": "short"}).status_code == 422
     assert client.post(url, headers=holder, json={"current_password": old, "new_password": new}).status_code == 204
-    assert client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": old}).status_code == 401
-    assert client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": new}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": old,
+                                                  "secret_key": issued["activation_code"]}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "jane.holder", "password": new,
+                                                  "secret_key": issued["activation_code"]}).status_code == 200
 
 
 def test_phone_code_goes_to_telegram_when_linked(monkeypatch):

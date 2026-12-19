@@ -63,6 +63,8 @@ class Settings(BaseModel):
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
     twilio_from: str | None = None
+    disclosure_mode: str = "consent"  # consent: officers see the basic result; full details need the holder's code
+    photo_checks: str = "strict"  # strict: face + quality + not-a-drawing checks; basic: format only (tests/demo)
     telegram_bot_token: str | None = None  # free alternative to SMS: the phone code arrives in Telegram
     enable_site: bool = True
     enable_age_derivation: bool = True
@@ -112,6 +114,8 @@ class Settings(BaseModel):
             "twilio_account_sid": e.get("TWILIO_ACCOUNT_SID") or None,
             "twilio_auth_token": e.get("TWILIO_AUTH_TOKEN") or _read_secret_file(e.get("TWILIO_AUTH_TOKEN_FILE")),
             "twilio_from": e.get("TWILIO_FROM") or None,
+            "disclosure_mode": e.get("DISCLOSURE_MODE", "consent"),
+            "photo_checks": e.get("PHOTO_CHECKS", "strict"),
             "telegram_bot_token": e.get("TELEGRAM_BOT_TOKEN") or _read_secret_file(e.get("TELEGRAM_BOT_TOKEN_FILE")),
             "enable_site": _bool("ENABLE_SITE", True),
             "enable_age_derivation": _bool("ENABLE_AGE_DERIVATION", True),
