@@ -1,0 +1,4 @@
+haarcascade_frontalface_alt2.xml and haarcascade_eye.xml are the pre-trained OpenCV cascade classifiers
+(copied unchanged from the opencv-python-headless 4.10 wheel). They are distributed under the terms stated in
+each file's header (Intel License Agreement For Open Source Computer Vision Library) and OpenCV's licence
+(Apache 2.0): https://github.com/opencv/opencv/blob/4.x/LICENSE

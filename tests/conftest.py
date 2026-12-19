@@ -48,7 +48,7 @@ def settings(tmp_path, pki_dir) -> Settings:
         data_dir=tmp_path / "data", keys_dir=keys, logs_dir=tmp_path / "logs",
         database_url=f"sqlite:///{tmp_path}/registry.db", signing_key_passphrase=PASSPHRASE,
         vault_key_b64=VAULT_KEY, jwt_secret=JWT_SECRET, tsa_urls=["dev-local:test"],
-        rate_limit_enabled=False, audit_anchor_interval_s=0, officer_mfa_period_s=30, enable_test_ui=True, enable_docs=False)
+        rate_limit_enabled=False, audit_anchor_interval_s=0, officer_mfa_period_s=30, enable_test_ui=True, enable_docs=False, photo_checks="basic", disclosure_mode="open")
 
 
 @pytest.fixture
@@ -85,8 +85,11 @@ class Actors:
         self.secrets[username] = res["totp_secret"]
         return res
 
-    def login(self, username, password="Str0ng-Passw0rd!x") -> dict:
-        r = self.client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    def login(self, username, password="Str0ng-Passw0rd!x", secret_key=None) -> dict:
+        body = {"username": username, "password": password}
+        if secret_key:
+            body["secret_key"] = secret_key
+        r = self.client.post("/api/v1/auth/login", json=body)
         assert r.status_code == 200, r.text
         body = r.json()
         if body.get("mfa_required"):
@@ -144,7 +147,7 @@ def holder(client, issued, actors):
     r = client.post("/api/v1/auth/holder/activate", json={
         "activation_code": issued["activation_code"], "username": "jane.holder", "password": "Holder-Passw0rd-1"})
     assert r.status_code == 201, r.text
-    return actors.login("jane.holder", "Holder-Passw0rd-1")
+    return actors.login("jane.holder", "Holder-Passw0rd-1", issued["activation_code"])
 
 
 def get_pdf(client, holder_headers, doc_id) -> bytes:

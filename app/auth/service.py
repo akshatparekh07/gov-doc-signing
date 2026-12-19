@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from app.auth.notify import Notifier
 from app.core.errors import BadRequest, Conflict, Forbidden, NotFound, ServiceUnavailable, Unauthorized, Unprocessable
-from app.db.models import ActivationCode, OtpChallenge, RefreshToken, User
+from app.db.models import ActivationCode, Document, OtpChallenge, RefreshToken, User
 
 _ph = PasswordHasher()  # Argon2id by default
 _DUMMY_HASH = _ph.hash("dummy-password-for-timing")
@@ -26,6 +26,13 @@ USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 MAX_FAILS = 5
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 PHONE_RE = re.compile(r"^\+[1-9]\d{7,14}$")  # E.164, e.g. +14165550123
+
+
+def clean_phone(phone: str | None) -> str:
+    phone = re.sub(r"[ ()-]", "", (phone or "").strip())
+    if not PHONE_RE.match(phone):
+        raise Unprocessable("phone must be in international format, e.g. +14165550123", "INVALID_PHONE")
+    return phone
 
 
 def clean_contacts(email: str | None, phone: str | None) -> tuple[str, str]:
@@ -196,28 +203,109 @@ class AuthService:
             s.commit()
             return {"user_id": u.id, "username": u.username, "role": u.role, "active": u.active}
 
-    def activate_holder(self, code: str, username: str, password: str) -> dict:
+    def _find_code(self, s, code: str):
+        h = hashlib.sha256((code or "").strip().upper().encode()).hexdigest()
+        return s.execute(select(ActivationCode).where(ActivationCode.code_hash == h)).scalar()
+
+    def activation_start(self, code: str, request_id: str | None, ip: str | None) -> dict:
+        """Check the activation code and, when a phone number is on file, text a one-time code to it."""
+        with self.ctx.session() as s:
+            ac = self._find_code(s, code)
+            if ac is None or ac.used or ac.revoked or ac.expires_at < self.ctx.now():
+                raise Unauthorized("invalid activation code")
+            u = s.get(User, ac.holder_id)
+            uid, phone = u.id, u.phone
+        if not phone or not self.notifier.can_send():
+            return {"otp_required": False}
+        return {"otp_required": True, **self._start_phone_otp(uid, phone, "activation", request_id, ip)}
+
+    def activate_holder(self, code: str, username: str, password: str, challenge_id: str | None = None,
+                        otp: str | None = None) -> dict:
         username = username.strip().lower()
         if not USERNAME_RE.match(username):
             raise Unprocessable("username: 3-64 chars of a-z 0-9 . _ -", "INVALID_USERNAME")
         check_password_policy(password)
-        h = hashlib.sha256(code.strip().upper().encode()).hexdigest()
         with self.ctx.session() as s:
-            ac = s.execute(select(ActivationCode).where(ActivationCode.code_hash == h)).scalar()
-            if ac is None or ac.used or ac.expires_at < self.ctx.now():
-                raise Unauthorized("invalid or expired activation code")
+            ac = self._find_code(s, code)
+            if ac is None or ac.used or ac.revoked or ac.expires_at < self.ctx.now():
+                raise Unauthorized("invalid activation code")
             if s.execute(select(User).where(User.username == username)).scalar():
                 raise Unprocessable("username already exists", "USERNAME_TAKEN")
             u = s.get(User, ac.holder_id)
+            if u.phone and self.notifier.can_send():  # the phone on the document must confirm it is really them
+                self._consume_phone_otp(s, u.id, challenge_id, otp)
             u.username, u.password_hash, u.active = username, hash_password(password), True
-            ac.used = True
+            ac.used = True  # the code keeps working as the holder's secret key (document login)
             s.commit()
             hid = u.id
         self.ctx.audit.log("HOLDER_ACTIVATED", actor={"user_id": hid, "username": username, "role": "holder"})
         return {"holder_id": hid, "username": username}
 
+    def username_status(self, username: str) -> dict:
+        username = (username or "").strip().lower()
+        with self.ctx.session() as s:
+            u = s.execute(select(User).where(User.username == username)).scalar() if username else None
+            return {"exists": bool(u and u.active)}
+
+    # ---- one phone code (holders) ----------------------------------------------------------
+    def _start_phone_otp(self, uid: str, phone: str, purpose: str, request_id: str | None, ip: str | None) -> dict:
+        ttl = int(self.ctx.settings.otp_ttl_s)
+        cid = uuid.uuid4().hex
+        pc = f"{secrets.randbelow(10**6):06d}"
+        with self.ctx.session() as s:
+            for old in s.execute(select(OtpChallenge).where(OtpChallenge.user_id == uid,
+                                                            OtpChallenge.used.is_(False))).scalars():
+                old.used = True
+            s.add(OtpChallenge(id=cid, user_id=uid, email_hash="", phone_hash=self._h(cid, "p", pc),
+                               expires_at=self.ctx.now() + dt.timedelta(seconds=ttl)))
+            tg = s.get(User, uid).telegram_chat_id
+            s.commit()
+        self.notifier.send_phone_code(phone, pc, ttl, tg, purpose=purpose)
+        self.ctx.audit.log("OTP_SENT", actor={"user_id": uid, "role": "holder", "source_ip": None},
+                           request_id=request_id, details={"purpose": purpose})
+        return {"mfa_required": True, "mfa_kind": "otp", "mfa_period_s": ttl, "challenge_id": cid,
+                "mfa_token": self._jwt(uid, "holder", "mfa", ttl + 60, cid=cid),
+                "sent_to": {"phone": mask_phone(phone)}}
+
+    def _consume_phone_otp(self, s, uid: str, cid: str | None, code: str | None) -> None:
+        now = self.ctx.now()
+        ch = s.get(OtpChallenge, cid) if cid else None
+        if ch is None or ch.user_id != uid or ch.used or ch.expires_at < now or ch.attempts >= MAX_FAILS:
+            raise Unauthorized("the phone code is wrong or has expired")
+        ok = bool(re.fullmatch(r"\d{6}", code or "")) and hmac.compare_digest(self._h(ch.id, "p", code), ch.phone_hash)
+        ch.attempts += 1
+        if not ok:
+            s.commit()
+            raise Unauthorized("the phone code is wrong or has expired")
+        ch.used = True
+
+    def doc_login_start(self, document_number: str, secret_key: str, request_id: str | None, ip: str | None) -> dict:
+        """Log in with the number printed on the document plus the holder's secret key, then a phone code."""
+        number = re.sub(r"\s", "", (document_number or "")).upper()
+        fail = Unauthorized("those details do not match an account")
+        with self.ctx.session() as s:
+            d = s.execute(select(Document).where(Document.licence_number_sha256 ==
+                                                 hashlib.sha256(number.encode()).hexdigest())).scalar()
+            ac = self._find_code(s, secret_key)
+            u = s.get(User, d.holder_id) if d else None
+            ok = bool(d and ac and u and ac.holder_id == u.id and not ac.revoked and u.active and u.password_hash)
+            if ok and u.locked_until and u.locked_until > self.ctx.now():
+                ok = False
+            if not ok:
+                self.ctx.audit.log("LOGIN_FAILURE", "FAILURE", actor={"user_id": None, "username": "doc:" + number[:4],
+                                                                       "role": "holder", "source_ip": None},
+                                   request_id=request_id)
+                raise fail
+            uid, phone = u.id, u.phone
+        if not phone or not self.notifier.can_send():
+            raise Conflict("This account has no phone number on file, so it cannot log in this way. "
+                           "Use your username and password.", "HOLDER_PHONE_MISSING")
+        return self._start_phone_otp(uid, phone, "sign-in", request_id, ip)
+
     # ---- login -----------------------------------------------------------------------
-    def login(self, username: str, password: str, request_id: str | None, ip: str | None) -> dict:
+    def login(self, username: str, password: str, request_id: str | None, ip: str | None,
+              secret_key: str | None = None) -> dict:
+        """Password login. Holders must also give their secret key (the code from the office), then a phone code."""
         username = (username or "").strip().lower()
         now = self.ctx.now()
         with self.ctx.session() as s:
@@ -227,6 +315,11 @@ class AuthService:
                 ok = _ph.verify(hashed, password)
             except (VerificationError, InvalidHashError):
                 ok = False
+            if ok and u is not None and u.role == "holder":
+                # Second factor the holder knows: a secret key of THEIR OWN that is not revoked. A wrong or missing
+                # key fails exactly like a wrong password (same message, counts toward the lockout).
+                ac = self._find_code(s, secret_key or "") if secret_key else None
+                ok = bool(ac and ac.holder_id == u.id and not ac.revoked)
             locked = bool(u and u.locked_until and u.locked_until > now)
             if u is None or not u.active or not ok or locked:
                 if u is not None:
@@ -257,6 +350,11 @@ class AuthService:
         if role in ("officer", "admin"):
             return {"mfa_required": True, "mfa_token": self._jwt(uid, role, "mfa", 300),
                     "mfa_period_s": self.mfa_period(role), "mfa_kind": "totp"}
+        if role == "holder":
+            with self.ctx.session() as s2:
+                hp = s2.get(User, uid).phone
+            if hp and self.notifier.can_send():
+                return self._start_phone_otp(uid, hp, "sign-in", request_id, ip)
         return self._issue_tokens(uid, role)
 
     # ---- admin login codes: one to the email, one to the phone -------------------------------
@@ -292,9 +390,18 @@ class AuthService:
             raise BadRequest("this login does not use sent codes")
         with self.ctx.session() as s:
             u = s.get(User, claims["sub"])
-            if u is None or not u.active or not (u.email and u.phone):
+            if u is None or not u.active:
                 raise Unauthorized("invalid token")
-            uid, email, phone = u.id, u.email, u.phone
+            if u.role == "holder" and u.phone:
+                uid, phone = u.id, u.phone
+                holder_resend = True
+            elif not (u.email and u.phone):
+                raise Unauthorized("invalid token")
+            else:
+                holder_resend = False
+                uid, email, phone = u.id, u.email, u.phone
+        if holder_resend:
+            return self._start_phone_otp(uid, phone, "sign-in", request_id, ip)
         return self._start_otp(uid, email, phone, request_id, ip)
 
     def _otp_verify(self, claims: dict, email_code: str | None, phone_code: str | None, request_id: str | None,
@@ -311,8 +418,8 @@ class AuthService:
                 raise Unauthorized("invalid code")
             if ch.used or ch.expires_at < now or ch.attempts >= MAX_FAILS:
                 raise Unauthorized("these codes have expired. Log in again to get new ones")
-            ok_e = bool(re.fullmatch(r"\d{6}", email_code or "")) and hmac.compare_digest(
-                self._h(cid, "e", email_code), ch.email_hash)
+            ok_e = (ch.email_hash == "") or (bool(re.fullmatch(r"\d{6}", email_code or "")) and hmac.compare_digest(
+                self._h(cid, "e", email_code), ch.email_hash))
             ok_p = bool(re.fullmatch(r"\d{6}", phone_code or "")) and hmac.compare_digest(
                 self._h(cid, "p", phone_code), ch.phone_hash)
             if not (ok_e and ok_p):

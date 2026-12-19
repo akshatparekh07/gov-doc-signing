@@ -256,10 +256,9 @@ def test_edit_only_visible_text_returns_signed_values_with_warning(client, pdf):
     tampered = out.getvalue()
     assert tampered.startswith(pdf[:2000]) and len(tampered) > len(pdf)  # appended, original bytes kept
     r = _verify_pdf(client, tampered)
-    assert r["result"] == "VALID_WITH_WARNINGS", r
+    assert r["result"] == "PDF_ALTERED", r
     assert r["document"]["family_name"] == "Doe"  # the verified payload, not the visible page
-    assert r["warnings"][0]["code"] == "PDF_MODIFIED"
-    assert "only the returned data is trustworthy" in r["warnings"][0]["message"].lower()
+    assert any(i["status"] == "changed" for i in r["integrity"])
 
 
 def test_resave_in_another_tool_gives_warning(client, pdf):
@@ -267,7 +266,8 @@ def test_resave_in_another_tool_gives_warning(client, pdf):
     out = io.BytesIO()
     w.write(out)  # re-saved by pypdf: embedded files survive, the PAdES signature does not
     r = _verify_pdf(client, out.getvalue())
-    assert r["result"] == "VALID_WITH_WARNINGS" and r["warnings"][0]["code"] == "PDF_MODIFIED"
+    assert r["result"] == "PDF_ALTERED"
+    assert any(i["check"] == "file_signature" and i["status"] == "changed" for i in r["integrity"])
 
 
 def test_not_yet_valid_expired_and_revoked_states(client, ctx, clock, pdf, officer, issued):
@@ -354,7 +354,37 @@ def test_fuzz_bitflips_in_signed_pdf(client, pdf, pos, val):
     r = client.post("/api/v1/verify/pdf", files={"file": ("f.pdf", bytes(b), "application/pdf")})
     assert r.status_code == 200 and r.json()["result"] in (
         "VALID", "VALID_WITH_WARNINGS", "MALFORMED", "INVALID_SIGNATURE", "TIMESTAMP_INVALID",
-        "PHOTO_MISMATCH", "UNKNOWN_ISSUER")
+        "PHOTO_MISMATCH", "UNKNOWN_ISSUER", "PDF_ALTERED")
+
+
+def test_page_text_edit_names_the_changed_field(pdf):
+    """Compare the page against a payload with one value different: the report names that field."""
+    from app.pdf import integrity
+    ex = extract_credential(pdf)
+    payload = json.loads(b64u_decode(ex.jws.split(".")[1]))
+    clean = integrity.inspect_pdf(pdf, payload, ex.photo, lambda _t: True)
+    assert not [i for i in clean if i["check"] == "page_text" and i["status"] == "changed"]
+    forged = json.loads(json.dumps(payload))
+    forged["subject"]["family_name"] = "Roe"
+    item = next(i for i in integrity.inspect_pdf(pdf, forged, ex.photo, lambda _t: True)
+                if i["check"] == "page_text")
+    assert item["status"] == "changed"
+    assert any(c["signed"] and "ROE" in c["signed"].upper() for c in item["changes"])
+    assert any(c["page_shows"] and "DOE" in c["page_shows"].upper() for c in item["changes"])
+
+
+def test_attached_extra_file_and_script_are_reported(client, pdf):
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
+    w.add_attachment("evil.txt", b"x")
+    from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+    w._root_object[NameObject("/OpenAction")] = w._add_object(DictionaryObject({
+        NameObject("/S"): NameObject("/JavaScript"), NameObject("/JS"): TextStringObject("app.alert(1)")}))
+    out = io.BytesIO()
+    w.write(out)
+    r = _verify_pdf(client, out.getvalue())
+    assert r["result"] == "PDF_ALTERED"
+    bad = {i["check"] for i in r["integrity"] if i["status"] == "changed"}
+    assert {"attachments", "active_content"} <= bad
 
 
 _unused = (cms, core, x509, rsa, padding, embed, b64u_decode)

@@ -126,7 +126,7 @@ class TestActivationCodeReissue:
         r = client.post(f"/api/v1/issuer/licences/{issued['doc_id']}/activation-code", headers=officer)
         assert r.status_code == 200, r.text
         new = r.json()["activation_code"]
-        assert new != old and len(new) == 14 and r.json()["expires_at"].endswith("Z")
+        assert new != old and len(new) == 19 and r.json()["expires_at"].endswith("Z")
         bad = client.post("/api/v1/auth/holder/activate", json={
             "activation_code": old, "username": "late.holder", "password": "Holder-Passw0rd-1"})
         assert bad.status_code == 401
@@ -136,11 +136,10 @@ class TestActivationCodeReissue:
         assert any(e["action"] == "ACTIVATION_CODE_REISSUED" and e["target"]["doc_id"] == issued["doc_id"]
                    for e in ctx.audit.search(limit=50))
 
-    def test_expired_code_can_be_replaced(self, client, issued, actors, clock):
-        clock.advance(days=15)
-        expired = client.post("/api/v1/auth/holder/activate", json={
-            "activation_code": issued["activation_code"], "username": "slow.holder", "password": "Holder-Passw0rd-1"})
-        assert expired.status_code == 401
+    def test_code_never_expires_but_can_be_replaced(self, client, issued, actors, clock):
+        clock.advance(days=400)  # codes are valid for life
+        late = client.post("/api/v1/auth/holder/activate/start", json={"activation_code": issued["activation_code"]})
+        assert late.status_code == 200
         hdr = actors.login("officer.smith")  # the old officer token expired on the fake clock too
         r = client.post(f"/api/v1/issuer/licences/{issued['doc_id']}/activation-code", headers=hdr)
         assert r.status_code == 200
@@ -205,7 +204,7 @@ class TestKeyRotation:
             "activation_code": new["activation_code"], "username": "second.holder",
             "password": "Holder-Passw0rd-1"})
         assert act.status_code == 201, act.text
-        h2 = actors.login("second.holder", "Holder-Passw0rd-1")
+        h2 = actors.login("second.holder", "Holder-Passw0rd-1", new["activation_code"])
         v2 = client.post("/api/v1/verify/pdf", files={"file": ("l.pdf", get_pdf(client, h2, new["doc_id"]),
                                                               "application/pdf")}).json()
         assert v2["result"] in ("VALID", "VALID_WITH_WARNINGS"), v2

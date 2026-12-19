@@ -213,3 +213,19 @@ Create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN='...'` in `.env.local`, se
 The QR holds `PUBLIC_BASE_URL`, so it must be an address the whole internet can reach.
 - **Try it from your Mac:** install Cloudflare's free tunnel (`brew install cloudflared`), run `cloudflared tunnel --url http://localhost:8000`, copy the `https://....trycloudflare.com` address it prints, then `bash start.sh --public https://....trycloudflare.com`. Only `/v/` links are reachable from outside. That address changes each time you restart the tunnel, so QRs made earlier stop working: use a named tunnel with your own domain for anything lasting.
 - **Real use:** deploy the app on a server with HTTPS and your own domain, set `PUBLIC_BASE_URL=https://your.domain`, PostgreSQL, a real TSA and a KMS/HSM key, and keep the QR address stable for the life of the documents.
+
+
+## Photo checks, Canadian-style data, consent and tamper reports
+
+* **Photo checks.** Each issued photo must contain one clear, front-facing, well-lit face (OpenCV). Drawings, cartoons,
+  blank, dark, blurry, group and tiny photos are refused with a plain reason. These are heuristics, not biometric
+  liveness checks. `PHOTO_CHECKS=basic` relaxes them for demos and tests.
+* **Canadian-style data.** Driver's licences need sex, height and eye colour; Canadian addresses need a province code
+  and an `A1A 1A1` postal code that matches the province; dates are ISO 8601; the PDF is bilingual (EN/FR). It is
+  modelled on the AAMVA / ISO 18013-1 data elements but is **not certified** and copies no real provincial layout.
+* **Holder consent.** By default (`DISCLOSURE_MODE=consent`) a verification shows only the basic result: names, class,
+  dates, photo, number and the age-over flags. Date of birth, address, height and the rest are shown to an officer
+  only after the holder reads out a one-time code sent to the phone number on the document. Every request is audited.
+* **PDF tamper report.** Verifying a PDF checks the issuer's signature over every byte, then compares the page with
+  the signed data: each printed value, the photo, the QR code, embedded files and any scripts. A changed file gives
+  `PDF_ALTERED` and lists exactly what differs; the authentic signed record is shown next to it.

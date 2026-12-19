@@ -76,6 +76,10 @@ if [ -n "$PUBLIC" ]; then
   echo "Public mode: QR codes will point to $PUBLIC_BASE_URL"
   echo "Through your tunnel the internet can ONLY open the /v/ verification links. The console and API stay on this computer."
 fi
+if [ "$LAN" != "1" ] && [ -z "$PUBLIC" ] && [ -z "${PUBLIC_BASE_URL:-}" ]; then
+  echo "NOTE: QR codes will point to http://localhost:$PORT, which a phone cannot open."
+  echo "      To scan QR codes with a phone on the same Wi-Fi, stop this (Ctrl+C) and run:  bash start.sh --lan"
+fi
 echo "Website:        http://localhost:$PORT/        (opens the console; check documents, sign in)"
 echo "(Ctrl+C to stop)"
 exec python -m uvicorn app.main:app_factory --factory --host "$HOST" --port "$PORT"

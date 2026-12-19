@@ -45,6 +45,20 @@ function kv(obj){ // two-column table from an object (nested objects flattened)
     else rows.push(h('tr',{},h('th',{},prefix+k),h('td',{class:'mono'},Array.isArray(v)?v.join(', '):(v===null?'-':String(v))))); } })(obj,'');
   return h('table',{},h('tbody',{},rows));
 }
+function fmtDate(v){ if(!v) return '-'; const d=new Date(v); if(isNaN(d)) return String(v);
+  return d.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}); }
+function emptyState(title,text){ return h('div',{class:'empty'},h('div',{class:'emptyic','aria-hidden':'true'}),h('b',{},title),h('div',{},text)); }
+const NICE={doc_id:'Document id',doc_type:'Type',licence_number:'Document number',passport_number:'Passport number',id_number:'ID number',card_number:'Card number',
+  family_name:'Family name',given_names:'Given names',date_of_birth:'Date of birth',licence_classes:'Classes',issue_date:'Issued',expiry_date:'Expires',
+  height_cm:'Height (cm)',eye_colour:'Eye colour',kid:'Key id',signed_at:'Signed',timestamp_authority:'Timestamp authority',timestamped_at:'Timestamped',
+  age_over_18:'Over 18',holder_id:'Holder id',status:'Status',qr_version:'QR version',vault_pdf:'Stored file',issued_by:'Issued by',age_over_19:'Over 19',age_over_21:'Over 21',age_years:'Age'};
+function niceKey(k){ const last=k.split('.').pop(); return NICE[last]||(last.charAt(0).toUpperCase()+last.slice(1).replace(/_/g,' ')); }
+function niceVal(k,v){ if(v===true) return 'Yes'; if(v===false) return 'No'; if(v==null) return '-'; if(Array.isArray(v)) return v.join(', ');
+  if(k.endsWith('doc_type')) return DOC_NAMES[v]||v; if(k==='status') return String(v).charAt(0)+String(v).slice(1).toLowerCase(); if(/(_at|_date)$/.test(k)&&/^\d{4}-\d\d-\d\d/.test(v)) return fmtDate(v); return String(v); }
+function kvNice(obj){ const dl=h('dl',{class:'kvn'});
+  (function walk(o,p){ for(const [k,v] of Object.entries(o)){ if(v&&typeof v==='object'&&!Array.isArray(v)) walk(v,p+k+'.');
+    else { const full=p+k; dl.append(h('dt',{},niceKey(full)),h('dd',{class:/(^|\.)(doc_id|kid|holder_id|key_id)$/.test(full)?'mono':''},niceVal(full,v))); } } })(obj,'');
+  return dl; }
 function errText(b){ if(!b) return 'Request failed'; if(typeof b==='string') return b;
   return b.detail||b.title||b.message||JSON.stringify(b); }
 function saveBlob(blob,name){ const a=h('a',{href:URL.createObjectURL(blob),download:name}); document.body.append(a); a.click(); a.remove(); }
@@ -55,10 +69,16 @@ function copyBtn(text,label){ // toast on copy
 /* ---------- state + API ---------- */
 const S = {access:null, refresh:null, role:null, username:null, secrets:{}, issued:[]};
 async function rawApi(path, opts={}){
+  // the button that started this request shows a spinner and cannot be pressed twice
+  const btn=document.activeElement, isBtn=btn&&btn.tagName==='BUTTON'&&!btn.closest('nav')&&!btn.closest('.modal');
+  if(isBtn){ btn.classList.add('busy'); btn.setAttribute('aria-busy','true'); }
+  try{ return await _rawApi(path, opts); } finally { if(isBtn){ btn.classList.remove('busy'); btn.removeAttribute('aria-busy'); } }
+}
+async function _rawApi(path, opts={}){
   opts.headers = Object.assign({}, opts.headers||{});
   if (S.access) opts.headers['Authorization']='Bearer '+S.access;
   let r; busyBar(1);
-  try { r = await fetch(path, opts); } catch(e){ busyBar(-1); return {ok:false,status:0,body:{detail:'Cannot reach the server. Is it running? (Terminal: bash start.sh)'}}; }
+  try { r = await fetch(path, opts); } catch(e){ busyBar(-1); return {ok:false,status:0,body:{detail:'Cannot reach the server. Check your connection and try again.'}}; }
   const ct = r.headers.get('content-type')||'';
   const isJson = ct.startsWith('application/json') || ct.includes('+json');
   const body = isJson ? await r.json().catch(()=>null) : (ct.startsWith('text/')? await r.text() : await r.blob());
@@ -99,62 +119,64 @@ async function tickHelper(){
 setInterval(tickHelper,1000);
 
 /* ---------- tabs + role gating ---------- */
-const TABS=[['login','Log in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','My keys'],['verify','Verify'],['public','Public info']];
+const TABS=[['login','Sign in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','My keys'],['verify','Verify']];
 function showTab(id){ for(const [t] of TABS){ $('tab-'+t).classList.toggle('on',t===id); }
-  [...$('tabs').children].forEach((b,i)=>b.classList.toggle('on',TABS[i][0]===id));
+  [...$('tabs').children].forEach((b,i)=>{ const on=TABS[i][0]===id; b.classList.toggle('on',on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   if(id!=='verify'&&typeof camStop==='function'&&camStream) camStop('');
   if(id==='holder'&&S.role==='holder') loadMyDocs();
   if(id==='admin'&&S.role==='admin'){ loadKeyList(); loadUsers(); loadSigningKeys(); }
-  if(id==='keys'&&S.role) loadMyKeys();
-  if(id==='public'&&!$('tsid').value&&S.issued.length) $('tsid').value=S.issued[0].doc_id; }
+  if(id==='keys'&&S.role) loadMyKeys(); }
 TABS.forEach(([id,label])=>$('tabs').append(h('button',{onclick:()=>showTab(id)},h('span',{class:'ic'},label[0]),label)));
 const QUICK={
-  none:{t:'Welcome',d:'Log in to manage licences, or check a licence without an account.',acts:[
-    ['V','Verify a licence','Upload a PDF or QR image','verify',null],['H','Activate my licence','Use the one-time code from the office','holder','Activate a holder account']]},
-  admin:{t:'Admin dashboard',d:'Manage people, signing keys and the audit trail.',acts:[
-    ['A','Create an account','New admin or officer','admin','Create an admin or officer account'],['R','Rotate signing key','Offline root signs a new key','admin','Rotate the issuing signing key'],
-    ['T','Audit trail','Search and verify the log','admin','Audit trail'],['K','My keys','Your personal key pairs','keys',null]]},
-  officer:{t:'Officer dashboard',d:'Issue licences and handle revocations.',acts:[
-    ['I','Issue a licence','Fill the form and sign it','officer',null],['F','Look up / revoke','Find a licence by id','officer','Look up or revoke a licence'],['K','My keys','Your personal key pairs','keys',null]]},
-  holder:{t:'My licences',d:'View, download and check your signed licence.',acts:[
-    ['D','My documents','Download the signed PDF','holder','My documents'],['V','Verify','Check any licence','verify',null],['K','My keys','Your personal key pairs','keys',null]]}};
+  none:{t:'Welcome',d:'',acts:[
+    ['V','Verify a document','PDF, QR or camera','verify',null],['H','My documents','Sign in or activate','holder',null]]},
+  admin:{t:'Admin',d:'',acts:[
+    ['A','Create an account','New admin or officer','admin','Create an admin or officer account'],['R','Signing key','Rotate the issuing key','admin','Rotate the issuing signing key'],
+    ['T','Audit trail','Search the log','admin','Audit trail'],['K','My keys','Password and keys','keys',null]]},
+  officer:{t:'Officer',d:'',acts:[
+    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','My keys','Password and keys','keys',null]]},
+  holder:{t:'My documents',d:'',acts:[
+    ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','My keys','Password and keys','keys',null]]}};
 function goTo(tab,heading){ showTab(tab);
   setTimeout(()=>{ let el=null; if(heading){ el=[...document.querySelectorAll('#tab-'+tab+' h2')].find(x=>x.textContent.includes(heading)); el=el&&el.closest('.card'); }
     (el||$('tab-'+tab)).scrollIntoView({behavior:'smooth',block:'start'}); if(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },60); }
 function renderHero(){ const q=QUICK[S.role||'none'], box=$('roleTip'); box.innerHTML='';
-  const hero=h('div',{class:'hero'},h('div',{},h('h2',{},q.t+(S.username?', '+S.username:'')),h('p',{},q.d)),
+  const hero=h('div',{class:'hero'},h('div',{},h('h2',{},q.t+(S.username?', '+S.username:'')),q.d?h('p',{},q.d):null),
     h('div',{class:'actions'},q.acts.map(a=>h('button',{class:'action',onclick:()=>goTo(a[3],a[4])},h('div',{class:'ico'},a[0]),h('b',{},a[1]),h('span',{},a[2])))));
   box.append(hero); }
-const TAB_ROLES={login:null,admin:['admin'],officer:['officer'],holder:['holder'],keys:['admin','officer','holder'],verify:undefined,public:undefined};
+const TAB_ROLES={login:null,admin:['admin'],officer:['officer'],holder:['holder'],keys:['admin','officer','holder'],verify:undefined};
 function applyRole(){
   const kids=[...$('tabs').children];
   TABS.forEach(([id],i)=>{ const allow=TAB_ROLES[id]; let show=true;
-    if(id==='login'||id==='public') show=!S.role; else if(id==='holder') show=!S.role||S.role==='holder'; else if(allow) show=!!S.role&&allow.includes(S.role);  // only tabs that fit who is logged in (the server enforces access anyway)
+    if(id==='login') show=!S.role; else if(id==='holder') show=!S.role||S.role==='holder'; else if(allow) show=!!S.role&&allow.includes(S.role);  // only tabs that fit who is logged in (the server enforces access anyway)
     kids[i].style.display=show?'':'none';
     if(id==='holder'&&kids[i].lastChild) kids[i].lastChild.textContent=S.role==='holder'?'My documents':'Holder'; });
   renderHero();
   const chip=$('rolechip'); chip.style.display=S.role?'':'none'; chip.textContent=S.role||'';
-  $('who').textContent = S.role? S.username : 'Not logged in';
+  $('who').textContent = S.role? S.username : 'Not signed in';
   $('logoutBtn').style.display = S.role?'':'none';
   for (const r of ['admin','officer','holder']){
-    const ok = S.role===r; $('gate-'+r).style.display=ok?'none':''; $('body-'+r).style.display=ok?'':'none'; }
+    const ok = S.role===r; $('gate-'+r).style.display=(ok||r==='holder')?'none':''; $('body-'+r).style.display=ok?'':'none'; }
+  const inH=S.role==='holder'; $('holderAuthCard').style.display=inH?'none':''; $('docLoginCard').style.display=inH?'none':'';
   $('gate-keys').style.display=S.role?'none':''; $('body-keys').style.display=S.role?'':'none';
 }
-function endSession(){ S.access=S.refresh=S.role=S.username=null; S.otp=null; $('otpBox').style.display='none'; applyRole(); }
+function endSession(){ S.access=S.refresh=S.role=S.username=null; S.otp=null; $('otpBox').style.display='none'; $('totpWrap').style.display='none'; $('totp').value=''; placeOtp('loginBtn'); applyRole(); }
+document.querySelectorAll('.msg').forEach(m=>{ m.setAttribute('role','status'); m.setAttribute('aria-live','polite'); });
 $('logoutBtn').onclick = async()=>{ if(S.refresh) await jsonPost('/api/v1/auth/logout',{refresh_token:S.refresh}); endSession(); showTab('login'); setMsg('loginMsg','info','Logged out.'); };
 
 /* ---------- login ---------- */
-async function doLogin(user, pass, codeOverride){
-  let r = await jsonPost('/api/v1/auth/login',{username:user,password:pass});
+async function doLogin(user, pass, codeOverride, secretKey){
+  const lb={username:user,password:pass}; if(secretKey) lb.secret_key=secretKey;  // holders must send their secret key
+  let r = await jsonPost('/api/v1/auth/login',lb);
   if (r.ok && r.body.mfa_required && r.body.mfa_kind==='otp'){
     S.otp={token:r.body.mfa_token,user};
-    return {ok:false,otp:true,period:r.body.mfa_period_s,body:{detail:'Codes sent to '+r.body.sent_to.email+' and '+r.body.sent_to.phone+'.'}};
+    return {ok:false,otp:true,period:r.body.mfa_period_s,body:{detail:r.body.sent_to.email?'Codes sent to '+r.body.sent_to.email+' and '+r.body.sent_to.phone+'.':'A code was sent to '+r.body.sent_to.phone+'.'},single:!r.body.sent_to.email};
   }
   if (r.ok && r.body.mfa_required){
     let code = codeOverride || $('totp').value.trim();
     const hs=$('hsecret').value.trim();  // code helper: if a secret was pasted, make the right code (30 s admin / 1 h officer) automatically
     if(!code && hs){ try{ code=await totpNow(hs,r.body.mfa_period_s||30); }catch(e){} }
-    if (!code) return {ok:false,body:{detail:'Password accepted. Now type the 6-digit code from your authenticator ('+((r.body.mfa_period_s||30)>=3600?'it changes every hour for officers':'it changes every 30 seconds for admins')+'), then log in again.'}};
+    if (!code){ $('totpWrap').style.display=''; $('totp').focus(); return {ok:false,needCode:true,body:{detail:'Enter your authenticator code.'}}; }
     r = await jsonPost('/api/v1/auth/mfa/verify',{mfa_token:r.body.mfa_token,code});
   }
   if (r.ok){ S.access=r.body.access_token; S.refresh=r.body.refresh_token; S.role=r.body.role; S.username=user; applyRole(); }
@@ -164,23 +186,34 @@ async function doLogin(user, pass, codeOverride){
 $('pwToggle').onclick=()=>{ const i=$('p'), show=i.type==='password'; i.type=show?'text':'password'; $('pwToggle').textContent=show?'Hide':'Show'; };
 function setHH(){ document.documentElement.style.setProperty('--hh',document.querySelector('header').offsetHeight+'px'); }
 window.addEventListener('resize',setHH);
+$('toHolderTab').onclick=e=>{ e.preventDefault(); showTab('holder'); $('hu').focus(); };
 $('loginBtn').onclick = async()=>{
   hideMsg('loginMsg');
   const user=$('u').value.trim();
   const r = await doLogin(user,$('p').value);
-  if (r.otp){ $('otpSent').textContent=r.body.detail+' They work for '+(r.period>=60?Math.round(r.period/60)+' minutes':r.period+' seconds')+'. Type both quickly, or press "Send new codes".'; $('otpBox').style.display=''; $('eotp').value=$('potp').value=''; $('eotp').focus(); return; }
-  if (r.ok){ $('totp').value=''; setMsg('loginMsg','ok','Logged in as '+S.role+'.');
+  if (r.otp){ showOtpBox(r); return; }
+  if (r.needCode){ setMsg('loginMsg','info',r.body.detail); return; }
+  if (r.ok){ $('totp').value=''; $('totpWrap').style.display='none'; $('p').value=''; hideMsg('loginMsg');
     showTab({admin:'admin',officer:'officer',holder:'holder'}[S.role]||'login'); }
-  else setMsg('loginMsg','err', r.status===429?'Too many attempts. Wait a minute and retry.':errText(r.body)+(r.status===401?'  Check: (1) the username and password, (2) the code is from the secret of THIS account (a --reset makes a new one), (3) officer codes last an hour, admin codes 30 seconds: use the current one.':''));
+  else setMsg('loginMsg','err', r.status===429?'Too many attempts. Wait a minute and retry.': r.status===401?'Wrong username, password or code.':errText(r.body));
 };
 
+// Show the code box right under the button that asked for it (Log in tab or a Holder card).
+function placeOtp(after){ const a=$(after); if(a) a.after($('otpBox'),$('loginMsg')); }
+function showOtpBox(r,after){
+  placeOtp(after||'loginBtn');
+  const single=!!r.single||!/email|@|\*\*\*/i.test(r.body.detail)&&!/ and /.test(r.body.detail);
+  S.otpSingle=single; $('eotp').parentElement.style.display=single?'none':'';
+  $('otpSent').textContent=r.body.detail;
+  $('otpBox').style.display=''; $('eotp').value=$('potp').value=''; (single?$('potp'):$('eotp')).focus();
+}
 function otpDone(r){
   if(r.ok){ S.access=r.body.access_token; S.refresh=r.body.refresh_token; S.role=r.body.role; S.username=S.otp.user; S.otp=null;
-    $('otpBox').style.display='none'; $('p').value=''; applyRole(); setMsg('loginMsg','ok','Logged in as '+S.role+'.'); showTab({admin:'admin',officer:'officer',holder:'holder'}[S.role]||'login'); }
-  else setMsg('loginMsg','err',r.status===401?'Those codes are not right or have expired. Check both codes, or press "Send new codes".':errText(r.body));
+    $('otpBox').style.display='none'; $('p').value=''; applyRole(); hideMsg('loginMsg'); showTab({admin:'admin',officer:'officer',holder:'holder'}[S.role]||'login'); }
+  else setMsg('loginMsg','err',r.status===401?'That code is wrong or has expired.':errText(r.body));
 }
 $('otpBtn').onclick=async()=>{ hideMsg('loginMsg'); if(!S.otp) return;
-  otpDone(await jsonPost('/api/v1/auth/mfa/verify',{mfa_token:S.otp.token,email_code:$('eotp').value.trim(),phone_code:$('potp').value.trim()})); };
+  otpDone(await jsonPost('/api/v1/auth/mfa/verify',{mfa_token:S.otp.token,email_code:S.otpSingle?undefined:$('eotp').value.trim(),phone_code:$('potp').value.trim()})); };
 $('otpResend').onclick=async()=>{ hideMsg('loginMsg'); if(!S.otp) return;
   const r=await jsonPost('/api/v1/auth/mfa/resend',{mfa_token:S.otp.token});
   if(r.ok){ S.otp.token=r.body.mfa_token; $('eotp').value=$('potp').value=''; setMsg('loginMsg','ok','New codes sent. The earlier ones no longer work. They last '+r.body.mfa_period_s+' seconds.'); }
@@ -193,8 +226,8 @@ $('setupBtn').onclick=async()=>{ hideMsg('setupMsg');
   const r=await jsonPost('/api/v1/auth/setup/first-admin',{setup_key:$('sk').value,username:$('su').value.trim(),password:$('sp').value,email:$('se').value.trim(),phone:$('sph').value.trim()});
   if(!r.ok){ setMsg('setupMsg','err',errText(r.body)); return; }
   $('sk').value=$('sp').value=''; const box=$('setupSecret'); clear(box); box.style.display='';
-  box.append(h('div',{},h('b',{},'Admin created. Spare authenticator secret (shown once): '),h('span',{class:'mono'},r.body.totp_secret),copyBtn(r.body.totp_secret)),
-    h('div',{class:'hint'},'Now log in below. You will get one code by email and one by SMS.'));
+  addAll(box,h('div',{},h('b',{},'Admin created. Spare authenticator secret (shown once): '),h('span',{class:'mono'},r.body.totp_secret),copyBtn(r.body.totp_secret)),
+    null);
   setMsg('setupMsg','ok','First admin "'+r.body.username+'" created.'); $('u').value=r.body.username; };
 
 $('cpBtn').onclick=async()=>{ hideMsg('cpMsg');
@@ -216,9 +249,8 @@ $('mkOfficer').onclick = async()=>{
   loadUsers();
   clear(box); box.style.display='';
   box.append(h('div',{},h('b',{},'Authenticator secret (shown once): '),h('span',{class:'mono'},r.body.totp_secret),copyBtn(r.body.totp_secret)),
-    h('div',{class:'hint'},r.body.role==='admin'?'Keep this secret key safe (it is your backup factor). At each login this admin receives one code by email and one by SMS.':'Add it to an authenticator app, or ask an admin for the current hourly code. Logging in always asks for the code.'),
-    h('div',{class:'hint mono'},r.body.totp_provisioning_uri||''));
-  $('u').value=r.body.username; $('p').value=$('op').value;
+    h('div',{class:'hint'},'Add it to an authenticator app.'));
+  $('op').value='';
 };
 const AUDIT_COLS=['seq','timestamp','action','actor','target'];
 $('auditLoad').onclick = async()=>{
@@ -310,7 +342,7 @@ async function showOfficerCode(u){
   const box=$('usersSecret'); clear(box); box.style.display='';
   const mins=Math.max(1,Math.ceil(r.body.valid_for_s/60));
   box.append(h('div',{},h('b',{},'Login code for '+u.username+': '),h('span',{class:'mono',style:'font-size:1.4rem'},r.body.code),copyBtn(r.body.code)),
-    h('div',{class:'hint'},'Valid for about '+(r.body.valid_for_s>=120?mins+' more minutes':r.body.valid_for_s+' more seconds')+'. Give it to the officer yourself (in person or by phone). It changes every hour.'));
+    h('div',{class:'hint'},'Valid for about '+(r.body.valid_for_s>=120?mins+' more minutes':r.body.valid_for_s+' more seconds')+'.'));
 }
 
 /* ---------- admin: signing-key rotation ---------- */
@@ -350,8 +382,9 @@ $('reissueBtn').onclick=async()=>{
   const r=await jsonPost('/api/v1/issuer/licences/'+encodeURIComponent($('lk').value.trim())+'/activation-code',{});
   if(!r.ok){ setMsg('lkMsg','err',errText(r.body)); return; }
   clear(box); box.style.display='';
-  box.append(h('div',{},h('b',{},'New activation code (shown once): '),h('span',{class:'mono'},r.body.activation_code),copyBtn(r.body.activation_code)),
-    h('div',{class:'hint'},'Valid until '+r.body.expires_at+'. Older unused codes no longer work.'));
+  addAll(box,r.body.secret_key_sent_to?h('div',{},'A new secret key was texted to '+r.body.secret_key_sent_to+'. It is not shown here.'):
+    h('div',{},h('b',{},'New activation code (shown once): '),h('span',{class:'mono'},r.body.activation_code),copyBtn(r.body.activation_code)),
+    null);
 };
 
 /* ---------- my keys (any role) ---------- */
@@ -401,12 +434,20 @@ let camStream=null, camTimer=null, camBusy=false;
 function useHolder(id){ $('hid').value=id||''; showTab('officer'); $('dtype').focus(); $('hid').scrollIntoView({behavior:'smooth',block:'center'}); toast('Holder id filled in. Choose the document type and issue.','ok'); }
 let samplePhotoBlob=null;
 function previewPhoto(blob){ const fr=new FileReader(); fr.onload=()=>{ const img=$('photoPrev'); img.src=fr.result; img.style.display=''; }; fr.readAsDataURL(blob); }
-$('photo').onchange=()=>{ samplePhotoBlob=null; if($('photo').files[0]) previewPhoto($('photo').files[0]); };
+async function checkPhoto(blob){
+  hideMsg('photoMsg'); if(S.role!=='officer') return;
+  const fd=new FormData(); fd.append('photo',blob,'photo.jpg'); setMsg('photoMsg','info','Checking the photo...');
+  const r=await api('/api/v1/issuer/photo-check',{method:'POST',body:fd});
+  if(!r.ok){ setMsg('photoMsg','err',errText(r.body)); return; }
+  if(r.body.ok) setMsg('photoMsg','ok','Photo accepted: one clear, front-facing face.');
+  else setMsg('photoMsg','err','This photo cannot be used: '+(r.body.problems||[]).join(' '));
+}
+$('photo').onchange=()=>{ samplePhotoBlob=null; const f=$('photo').files[0]; if(f){ previewPhoto(f); checkPhoto(f); } };
 $('samplePhoto').onclick=()=>{
   const c=h('canvas',{width:300,height:400}); const g=c.getContext('2d');
   g.fillStyle='#c8d2e1'; g.fillRect(0,0,300,400); g.fillStyle='#96786a'; g.beginPath(); g.ellipse(150,140,60,75,0,0,7); g.fill();
   g.fillStyle='#3c5078'; g.fillRect(60,230,180,170); g.fillStyle='#780000'; g.font='16px sans-serif'; g.fillText('SPECIMEN PHOTO',80,28);
-  c.toBlob(b=>{ samplePhotoBlob=b; $('photo').value=''; previewPhoto(b); },'image/jpeg',0.9);
+  c.toBlob(b=>{ samplePhotoBlob=b; $('photo').value=''; previewPhoto(b); checkPhoto(b); },'image/jpeg',0.9);
 };
 function printSlip(b,data){
   document.querySelectorAll('.slip').forEach(x=>x.remove());
@@ -427,7 +468,8 @@ $('issueBtn').onclick = async()=>{
   const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
   const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
   if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
-    if($('eye').value) data.eye_colour=$('eye').value; if($('hgt').value) data.height_cm=parseInt($('hgt').value,10);
+    if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
+    data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
     const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds; }
   if(t==='NATIONAL_ID') data.address=addr();
   if(t==='PASSPORT'){ data.nationality=$('nat').value.trim().toUpperCase(); data.place_of_birth=$('pob').value.trim(); }
@@ -436,26 +478,28 @@ $('issueBtn').onclick = async()=>{
   if($('sex').value && t!=='HEALTH_CARD') data.sex=$('sex').value;
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
+  if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
   const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
   if(!r.ok){ setMsg('issueMsg','err',(r.status===503?'Timestamp service unavailable, nothing was issued. ':'')+errText(r.body)); return; }
   const b=r.body; lastHolderId=b.holder_id; setMsg('issueMsg','ok',(DOC_NAMES[b.doc_type]||'Document')+' issued.');
   addIssued({doc_id:b.doc_id,licence_number:b.licence_number,name:data.given_names+' '+data.family_name});
-  $('lk').value=b.doc_id; $('ac').value=b.activation_code||''; $('tsid').value=b.doc_id;
-  $('issueOut').append(b.activation_code?h('div',{class:'secret'},
+  $('lk').value=b.doc_id;
+  addAll($('issueOut'),b.secret_key_sent_to?h('div',{class:'msg ok',style:'display:block'},'The holder\'s secret key was texted to '+b.secret_key_sent_to+'. It is not shown here.'):
+    b.activation_code?h('div',{class:'secret'},
     h('div',{},h('b',{},'Activation code (give to the holder, shown once): '),h('span',{class:'mono'},b.activation_code),copyBtn(b.activation_code)),
-    h('div',{class:'hint'},'The holder enters this on the Holder tab to claim their documents. It is already filled in there.')):
-    h('div',{class:'hint'},'Attached to an existing holder; they will see it next time they log in. No new code is needed.'),
+    null):
+    h('div',{class:'hint'},'Added to the holder\'s existing account.'),
     b.activation_code?h('button',{class:'sec',onclick:()=>printSlip(b,data)},'Print handover slip'):null,
     h('button',{class:'sec',onclick:()=>useHolder(b.holder_id)},'Issue another document for this holder'),
-    kv({doc_id:b.doc_id,doc_type:b.doc_type,document_number:b.document_number,holder_id:b.holder_id,status:b.status,timestamp_authority:b.timestamp_authority,timestamped_at:b.timestamped_at,key_id:b.kid,qr_version:b.qr_version}));
+    kvNice({doc_id:b.doc_id,doc_type:b.doc_type,document_number:b.document_number,holder_id:b.holder_id,status:b.status,timestamp_authority:b.timestamp_authority,timestamped_at:b.timestamped_at,key_id:b.kid,qr_version:b.qr_version}));
 };
 async function lookup(){
   hideMsg('lkMsg'); clear($('lkOut')); $('revokeBox').style.display='none';
   const id=$('lk').value.trim(); if(!id) return;
   const r=await api('/api/v1/issuer/licences/'+encodeURIComponent(id)); if(!r.ok){ setMsg('lkMsg','err',errText(r.body)); return; }
-  lastHolderId=r.body.holder_id; $('lkOut').append(kv(r.body)); $('revokeBox').style.display = r.body.status==='REVOKED'?'none':'';
+  lastHolderId=r.body.holder_id; $('lkOut').append(kvNice(r.body)); $('revokeBox').style.display = r.body.status==='REVOKED'?'none':'';
 }
 $('lkBtn').onclick=lookup;
 $('attachBtn').onclick=()=>useHolder(lastHolderId);
@@ -469,57 +513,98 @@ $('revokeBtn').onclick=async()=>{
 };
 
 /* ---------- holder ---------- */
+let actChallenge=null, acctExists=false;
+function setActMode(exists){
+  acctExists=exists; actChallenge=null; $('hotpWrap').style.display='none'; $('hotp').value='';
+  $('acWrap').style.display=''; $('hpLabel').textContent=exists?'Your password':'Choose a password';
+  $('hp').autocomplete=exists?'current-password':'new-password';
+  $('activateBtn').textContent=exists?'Log in':'Activate and log in';
+}
+$('hu').addEventListener('change',async()=>{
+  const name=$('hu').value.trim(); hideMsg('actHint'); if(name.length<3) return;
+  const r=await jsonPost('/api/v1/auth/username-status',{username:name});
+  if(!r.ok) return; setActMode(!!r.body.exists);
+  if(r.body.exists) setMsg('actHint','info','You already have an account with this username. Type your secret key and password, then press Log in.');
+  else setMsg('actHint','info','No account with this username yet. Activate it with your secret key.');
+});
 $('activateBtn').onclick=async()=>{
-  hideMsg('activateMsg');
-  const r=await jsonPost('/api/v1/auth/holder/activate',{activation_code:$('ac').value.trim(),username:$('hu').value.trim(),password:$('hp').value});
-  if(!r.ok){
-    if(r.status===422 && /exist|taken/i.test(JSON.stringify(r.body))){
-      // Already activated: if the same password works, simply log them in.
-      const l0=await doLogin($('hu').value.trim(),$('hp').value);
-      if(l0.ok && S.role){ setMsg('activateMsg','ok','This account was already activated. You are logged in.'); loadMyDocs(); return; }
-      setMsg('activateMsg','err','That username is already taken. If it is yours, type your password and press the button again to log in. Otherwise choose another username.'); return;
-    }
-    setMsg('activateMsg','err',errText(r.body)); return; }
-  const l=await doLogin($('hu').value.trim(),$('hp').value);
+  hideMsg('activateMsg'); const user=$('hu').value.trim();
+  if(acctExists){ const l=await doLogin(user,$('hp').value,undefined,$('ac').value.trim());
+    if(l.otp||l.ok) $('ac').value='';
+    if(l.otp){ showOtpBox(l,'activateBtn'); return; }
+    if(l.ok&&S.role){ setMsg('activateMsg','ok','Signed in.'); loadMyDocs(); return; }
+    setMsg('activateMsg','err',errText(l.body)); return; }
+  const body={activation_code:$('ac').value.trim(),username:user,password:$('hp').value};
+  if(!actChallenge){
+    const st=await jsonPost('/api/v1/auth/holder/activate/start',{activation_code:body.activation_code});
+    if(!st.ok){ setMsg('activateMsg','err',errText(st.body)); return; }
+    if(st.body.otp_required){ actChallenge=st.body.challenge_id; $('hotpWrap').style.display=''; $('hotp').focus();
+      $('activateBtn').textContent='Confirm and activate';
+      setMsg('activateMsg','info','A code was sent to '+st.body.sent_to.phone+'. Type it above, then press the button again.'); return; }
+  } else { body.challenge_id=actChallenge; body.otp=$('hotp').value.trim(); }
+  const r=await jsonPost('/api/v1/auth/holder/activate',body);
+  if(!r.ok){ setMsg('activateMsg','err',r.status===401&&actChallenge?'That phone code is wrong or expired. Press the button again after re-entering, or reload to get a new one.':errText(r.body)); return; }
+  actChallenge=null; setActMode(true);
+  const l=await doLogin(user,$('hp').value);
+  if(l.otp){ showOtpBox(l,'activateBtn'); setMsg('loginMsg','ok','Account created. Enter the new phone code to log in.'); return; }
   setMsg('activateMsg','ok','Account created'+(l.ok?' and logged in.':'. Log in on the Log in tab.')); if(l.ok) loadMyDocs();
 };
+$('docLoginBtn').onclick=async()=>{
+  hideMsg('docLoginMsg');
+  const r=await jsonPost('/api/v1/auth/holder/doc-login/start',{document_number:$('dn').value.trim(),secret_key:$('dsk').value.trim()});
+  if(!r.ok){ setMsg('docLoginMsg','err',r.status===401?'Those details do not match an account.':errText(r.body)); return; }
+  $('dsk').value=''; S.otp={token:r.body.mfa_token,user:'holder'};
+  showOtpBox({single:true,period:r.body.mfa_period_s,body:{detail:'A code was sent to '+r.body.sent_to.phone+'.'}},'docLoginBtn');
+};
 async function loadMyDocs(){
-  hideMsg('holderMsg'); const box=$('myDocs'); clear(box);
-  const r=await api('/api/v1/holder/documents'); if(!r.ok){ setMsg('holderMsg','err',errText(r.body)); return; }
-  if(!r.body.documents.length){ box.append(h('p',{class:'hint'},'No documents yet.')); return; }
+  hideMsg('holderMsg'); const box=$('myDocs'); clear(box); box.append(h('div',{class:'skel','aria-hidden':'true'}));
+  const r=await api('/api/v1/holder/documents'); clear(box); if(!r.ok){ setMsg('holderMsg','err',errText(r.body)); return; }
+  if(!r.body.documents.length){ box.append(emptyState('No documents yet','When an office issues a document to you, it will appear here.')); return; }
   for(const d of r.body.documents){
-    const img=h('img',{alt:'QR code for '+d.doc_id,width:170,height:170});
-    const ph=h('img',{alt:'',width:56,height:72,style:'object-fit:cover;border-radius:6px;background:#e4e8ee;display:none;margin-right:.6rem;float:left'});
-    const card=h('div',{class:'qrcard'},img,h('div',{class:'info'},
-      ph,
-      h('h3',{style:'margin:0 0 .2rem;font-size:1.05rem'},DOC_NAMES[d.doc_type]||d.doc_type),
-      d.holder_name?h('div',{style:'font-weight:700'},d.holder_name+(d.document_number?'  \u00b7  '+d.document_number:'')):null,
-      h('div',{class:'mono'},d.doc_id),
-      h('div',{},h('span',{class:'st '+(d.status==='ACTIVE'?'st-pass':'st-fail')},d.status),' · issued '+d.issued_at+' · expires '+d.expires_at),
-      h('div',{class:'row-actions',style:'margin-top:.5rem'},
+    const img=h('img',{alt:'QR code for this document',width:132,height:132,class:'idqr',title:'Show larger'});
+    img.addEventListener('click',()=>showBigQr(img.src));
+    const ph=h('img',{alt:'Photo on the document',class:'idphoto',style:'display:none'});
+    const initials=(d.holder_name||'?').split(/\s+/).filter(Boolean).map(x=>x[0]).slice(0,2).join('').toUpperCase();
+    const phBox=h('div',{class:'idphotobox'},h('span',{class:'idinit','aria-hidden':'true'},initials),ph);
+    const active=d.status==='ACTIVE';
+    const card=h('article',{class:'idcard'+(active?'':' idcard-off')},
+      h('div',{class:'idtop'},h('span',{class:'idbrand'},'Gov-Doc'),h('span',{class:'idtype'},DOC_NAMES[d.doc_type]||d.doc_type),
+        h('span',{class:'idstatus '+(active?'on':'off')},active?'Active':d.status.charAt(0)+d.status.slice(1).toLowerCase())),
+      h('div',{class:'idbody'},phBox,
+        h('div',{class:'idinfo'},
+          h('div',{class:'idname'},d.holder_name||'Document holder'),
+          d.document_number?h('div',{class:'idnum'},d.document_number):null,
+          h('dl',{class:'iddates'},h('dt',{},'Issued'),h('dd',{},fmtDate(d.issued_at)),h('dt',{},'Expires'),h('dd',{},fmtDate(d.expires_at)))),
+        img),
+      h('div',{class:'idactions'},
         h('button',{onclick:()=>getPdf(d.doc_id,false)},'Download PDF'),
-        h('button',{class:'sec',onclick:()=>getPdf(d.doc_id,true)},'Check it'),
-        h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large'),
         h('button',{class:'sec',onclick:()=>shareDoc(d,img)},'Share'),
+        h('button',{class:'sec',onclick:()=>getPdf(d.doc_id,true)},'Check it'),
         h('button',{class:'sec',onclick:()=>getQr(d.doc_id)},'Download QR'),
-        h('button',{class:'sec',onclick:()=>getQr(d.doc_id,'offline')},'Offline QR'),
-        h('button',{class:'sec',onclick:()=>tamperTest(d.doc_id)},'Tamper test'))));
+        h('details',{class:'idmore'},h('summary',{},'More'),
+          h('div',{class:'idmenu'},
+            h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large'),
+            h('button',{class:'sec',onclick:()=>getQr(d.doc_id,'offline')},'Offline QR'),
+            h('button',{class:'sec',onclick:()=>tamperTest(d.doc_id)},'Tamper test'),
+            h('div',{class:'idid'},'ID '+d.doc_id)))));
     box.append(card);
     api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/qr').then(q=>{ if(q.ok) img.src=URL.createObjectURL(q.body); });
-    api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/photo').then(q=>{ if(q.ok){ ph.src=URL.createObjectURL(q.body); ph.style.display=''; } });
+    api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/photo').then(q=>{ if(q.ok){ ph.onload=()=>phBox.classList.add('loaded'); ph.src=URL.createObjectURL(q.body); ph.style.display=''; } });
   }
-  box.append(h('p',{class:'hint'},'Scanning the QR with a phone camera opens a page that checks the document. "Offline QR" holds the whole signed credential (dense). "Tamper test" changes one bit of that offline QR: the result must not be VALID.'));
 }
 function showBigQr(src){
   if(!src) return;
   const ov=h('div',{style:'position:fixed;inset:0;background:#fff;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;cursor:zoom-out'},
     h('img',{src,alt:'QR code',style:'width:min(92vh,92vw);height:min(92vh,92vw);image-rendering:pixelated'}),
-    h('div',{class:'hint',style:'color:#333'},'Scan this with the Verify tab camera on another device, or hold it steady. Click or press Esc to close.'));
+    h('div',{class:'hint',style:'color:#333'},'Press Esc to close.'));
   const close=()=>{ ov.remove(); document.removeEventListener('keydown',esc); }; const esc=e=>{ if(e.key==='Escape') close(); };
   ov.onclick=close; document.addEventListener('keydown',esc); document.body.append(ov);
 }
+let _jsqr=null;
+function needJsQR(){ if(window.jsQR) return Promise.resolve(); if(!_jsqr) _jsqr=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='/ui/jsqr.js'; s.onload=ok; s.onerror=()=>{ _jsqr=null; no(new Error('Could not load the QR reader.')); }; document.head.append(s); }); return _jsqr; }
 function b64u(bytes){ let s=''; for(const b of bytes) s+=String.fromCharCode(b); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
 async function decodeQrBlob(blob){
+  await needJsQR();
   const bmp=await createImageBitmap(blob); const cv=document.createElement('canvas'); cv.width=bmp.width; cv.height=bmp.height;
   const cx=cv.getContext('2d',{willReadFrequently:true}); cx.drawImage(bmp,0,0); const im=cx.getImageData(0,0,cv.width,cv.height);
   return jsQR(im.data,im.width,im.height,{inversionAttempts:'dontInvert'});
@@ -552,34 +637,91 @@ const CHECK_INFO={format:'The file is readable and complete',algorithm:'Only the
 const ORDER=Object.keys(CHECK_INFO);
 const STATE_LABEL={pass:'PASS',warn:'WARNING',fail:'FAIL',skipped:'SKIPPED',not_run:'NOT RUN'};
 async function shareDoc(d,img){
-  // The QR holds the check link; share that link (or the picture) with the phone's own share sheet.
-  let link=null;
-  try{ const q=await api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/qr'); if(q.ok){ const c=await decodeQrBlob(q.body); link=c&&/^https?:/i.test(c)?c:(c&&c.data&&/^https?:/i.test(c.data)?c.data:null); } }catch(e){}
-  if(navigator.share && link){ try{ await navigator.share({title:(DOC_NAMES[d.doc_type]||'Document')+' check',url:link}); return; }catch(e){ if(e&&e.name==='AbortError') return; } }
-  if(link){ try{ await navigator.clipboard.writeText(link); toast('Link copied. Anyone with it can check this document.','ok'); return; }catch(e){} }
-  toast('Sharing is not available here. Use Download QR.','err');
+  // Share the signed licence PDF itself through the device's share sheet (Web Share API with a file).
+  // The PDF holds personal data, so it is only sent where the holder picks a target in that sheet,
+  // and it is never uploaded anywhere by this page. If file sharing is not supported, the PDF is downloaded instead.
+  hideMsg('holderMsg');
+  const r=await api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/pdf');
+  if(!r.ok){ setMsg('holderMsg','err',errText(r.body)); return; }
+  const safe=String(d.document_number||d.doc_id).replace(/[^A-Za-z0-9_-]/g,'');
+  const name='licence-'+safe+'.pdf';
+  const title=DOC_NAMES[d.doc_type]||'Document';
+  let file=null; try{ file=new File([r.body],name,{type:'application/pdf'}); }catch(e){}
+  if(file && navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+    try{
+      await navigator.share({files:[file],title:title,text:title+' (digitally signed PDF). It contains personal details, so only share it with people you trust.'});
+      setMsg('holderMsg','ok','PDF shared. The person you sent it to can check it on the Verify tab.');
+      return;
+    }catch(e){
+      if(e&&e.name==='AbortError') return;   // the holder closed the share sheet
+    }
+  }
+  saveBlob(r.body,name);
+  setMsg('holderMsg','ok','This browser cannot share files directly, so the PDF was downloaded instead. Attach it to a message to share it. It contains personal details, so only send it to people you trust.');
 }
+const INTEG_ICON={ok:'✔',changed:'✘',note:'ℹ'};
+function integritySection(list){
+  const bad=list.filter(i=>i.status==='changed');
+  const ul=h('ul',{class:'checklist'});
+  list.forEach(i=>{ const st=i.status==='changed'?'fail':i.status==='ok'?'pass':'note';
+    const body=h('span',{},h('b',{},i.title),h('div',{class:'ckd'},i.detail));
+    (i.changes||[]).forEach(c=>body.append(h('div',{class:'ckd'},(c.field?c.field+': ':'')+'signed ',h('b',{},c.signed==null?'(nothing)':c.signed),', the page shows ',h('b',{style:'color:var(--bad)'},c.page_shows==null?'(removed)':c.page_shows))));
+    ul.append(h('li',{class:'ck ck-'+st},h('span',{class:'ckic','aria-hidden':'true'},st==='pass'?'\u2713':st==='fail'?'\u2715':'i'),body,h('span',{class:'ckst'},st==='fail'?'CHANGED':st==='pass'?'OK':''))); });
+  const d=h('details',{class:'vchecks'},h('summary',{},bad.length?'What was changed in this PDF':'PDF file checks',h('span',{class:'pill '+(bad.length?'bad':'ok')},bad.length?bad.length+' changed':'All OK')),ul);
+  if(bad.length) d.open=true;
+  return d;
+}
+function consentBox(b){
+  const did=b.document&&b.document.doc_id; const box=h('div',{class:'msg info',style:'display:block;margin-top:.8rem'});
+  const out=h('div',{}); const msg=h('div',{class:'msg'});
+  const ask=h('button',{class:'sec'},'Ask the holder for permission to see full details');
+  const code=h('input',{placeholder:'6-digit code from the holder',inputmode:'numeric',maxlength:'6',style:'display:none;max-width:14rem'});
+  const go=h('button',{style:'display:none'},'Show full details'); let cid=null;
+  ask.onclick=async()=>{ ask.disabled=true; const r=await jsonPost('/api/v1/issuer/consent/request',{doc_id:did}); ask.disabled=false;
+    if(!r.ok){ setMsgEl(msg,'err',errText(r.body)); return; } cid=r.body.challenge_id;
+    setMsgEl(msg,'ok','A code was sent to '+r.body.sent_to+'. Ask the holder to read it to you.'); code.style.display=''; go.style.display=''; };
+  go.onclick=async()=>{ const r=await jsonPost('/api/v1/issuer/consent/confirm',{challenge_id:cid,code:code.value.trim()});
+    if(!r.ok){ setMsgEl(msg,'err',errText(r.body)); return; } clear(out); const d=Object.assign({},r.body.document); delete d.photo;
+    out.append(h('h3',{style:'margin:.6rem 0 .3rem;font-size:1rem'},'Full details (holder agreed)'),kvNice(d)); code.style.display=go.style.display=ask.style.display='none'; msg.style.display='none'; };
+  addAll(box,h('div',{},'Only basic details are shown. Full details (date of birth, address, height, eye colour...) need the holder\'s permission.'),ask,code,go,msg,out);
+  return box;
+}
+function setMsgEl(el,kind,text){ el.className='msg '+kind; el.textContent=text; el.style.display='block'; }
 function badgeClass(res){ return res==='VALID'?'b-ok':res==='VALID_WITH_WARNINGS'?'b-warn':'b-bad'; }
+const VERDICT={VALID:['ok','Genuine and unchanged','Issued by the authority and not altered since.'],
+  VALID_WITH_WARNINGS:['warn','Genuine, with notes','The document is genuine. Please read the notes below.'],
+  EXPIRED:['warn','Expired','Genuine, but past its expiry date.'],NOT_YET_VALID:['warn','Not valid yet','Genuine, but its start date has not arrived.'],
+  REVOKED:['bad','Revoked','The authority has cancelled this document. Do not accept it.'],
+  INVALID_SIGNATURE:['bad','Not genuine','The signature does not match. It was changed or forged.'],
+  UNKNOWN_ISSUER:['bad','Unknown issuer','Not signed by a trusted issuing key.'],TIMESTAMP_INVALID:['bad','Time stamp problem','The time stamp could not be confirmed.'],
+  PHOTO_MISMATCH:['bad','Photo was changed','The photo does not match what was signed.'],
+  PDF_ALTERED:['bad','This PDF was altered','The file was changed after it was issued. Trust only the signed record below.'],
+  MALFORMED:['bad','Could not read this','This is not a document we can check.']};
 function renderVerify(r){
   const box=$('vresult'); clear(box); const b=r.body;
   if(!r.ok||!b||!b.result){ box.append(h('div',{class:'msg err'},errText(b))); return; }
-  const card=h('div',{class:'card'});
-  addAll(card,h('h2',{},'Result: ',h('span',{class:'badge '+badgeClass(b.result)},b.result.replace(/_/g,' '))),
-    b.message?h('p',{},b.message):null,
-    b.warnings&&b.warnings.length?h('div',{class:'msg info',style:'display:block;background:#fff6dd;border-color:#e0c36a'},
-      b.warnings.map(w=>h('div',{},h('b',{},(w.code||w)+': '),w.message||''))):null);
-  const names=ORDER.concat(Object.keys(b.checks).filter(k=>!ORDER.includes(k)));
-  card.append(h('table',{},h('thead',{},h('tr',{},h('th',{},'Check'),h('th',{},'Outcome'),h('th',{},'What it means'))),
-    h('tbody',{},names.map(n=>h('tr',{},h('td',{},n),h('td',{class:'st st-'+(b.checks[n]||'not_run')},STATE_LABEL[b.checks[n]]||b.checks[n]||'NOT RUN'),h('td',{},CHECK_INFO[n]||''))))));
+  const [cls,title,text]=VERDICT[b.result]||['bad',b.result.replace(/_/g,' '),''];
+  const card=h('div',{class:'card vcard'});
+  card.append(h('div',{class:'verdict '+cls,role:'status'},h('div',{class:'vic','aria-hidden':'true'},cls==='ok'?'\u2713':cls==='warn'?'!':'\u2715'),
+    h('div',{},h('h2',{},title),h('p',{},b.message&&cls!=='ok'?b.message:text))));
+  if(b.warnings&&b.warnings.length) card.append(h('div',{class:'msg info',style:'display:block'},b.warnings.map(w=>h('div',{},w.message||w.code||w))));
   if(b.document){
     const d=Object.assign({},b.document); const photo=d.photo; delete d.photo;
-    card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Signed data'),
-      h('div',{class:'vwrap'},photo?h('img',{src:photo,alt:'Signed photo'}):null,h('div',{style:'flex:1;min-width:260px'},kv(d))));
+    card.append(h('h3',{class:'vh'},'Signed details'),
+      h('div',{class:'vdoc'},photo?h('img',{src:photo,alt:'Signed photo',class:'vphoto'}):null,kvNice(d)));
   }
-  if(b.derived) card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Age checks'),kv(b.derived));
-  if(b.issuance) card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Issued by'),kv(b.issuance));
-  card.append(h('details',{},h('summary',{},'Raw response'),h('pre',{},JSON.stringify(Object.assign({},b,b.document?{document:Object.assign({},b.document,{photo:b.document.photo?'(image)':undefined})}:{}),null,2))));
-  box.append(card); box.scrollIntoView({behavior:'smooth'});
+  if(b.disclosure==='basic'&&S.role==='officer'&&b.document) card.append(consentBox(b));
+  if(b.integrity&&b.integrity.length) card.append(integritySection(b.integrity));
+  if(b.derived) card.append(h('h3',{class:'vh'},'Age'),kvNice(b.derived));
+  if(b.issuance) card.append(h('h3',{class:'vh'},'Issued by'),kvNice(b.issuance));
+  const names=ORDER.concat(Object.keys(b.checks).filter(k=>!ORDER.includes(k)));
+  const passed=names.filter(n=>b.checks[n]==='pass').length;
+  card.append(h('details',{class:'vchecks'},h('summary',{},'Security checks',h('span',{class:'pill '+(passed===names.length?'ok':'warn')},passed+' of '+names.length+' passed')),
+    h('ul',{class:'checklist'},names.map(n=>{ const st=b.checks[n]||'not_run';
+      return h('li',{class:'ck ck-'+st},h('span',{class:'ckic','aria-hidden':'true'},st==='pass'?'\u2713':st==='fail'?'\u2715':st==='warn'?'!':'\u2013'),
+        h('span',{},CHECK_INFO[n]||n),h('span',{class:'ckst'},STATE_LABEL[st]||st)); }))));
+  card.append(h('details',{class:'vraw'},h('summary',{},'Raw response'),h('pre',{},JSON.stringify(Object.assign({},b,b.document?{document:Object.assign({},b.document,{photo:b.document.photo?'(image)':undefined})}:{}),null,2))));
+  box.append(card); box.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function qrBody(c){
   // A QR can hold a verification link (http...), the signed text (eyJ...), or the compact binary credential.
@@ -588,6 +730,7 @@ function qrBody(c){
   return {qr_base64:b64u(Uint8Array.from(c.binaryData))};
 }
 async function decodeImageFile(file){
+  await needJsQR();
   // Read the QR in the browser (several sizes), so photos and screenshots work even if the server has no QR library.
   const bmp=await createImageBitmap(file);
   for(const sc of [1,0.5,2,0.35,1.5]){
@@ -621,6 +764,7 @@ function camStop(msg){
 $('camStop').onclick=()=>camStop('Camera stopped.');
 $('camStart').onclick=async()=>{
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ $('camMsg').textContent='This browser blocks the camera here. Use http://localhost:8000 or HTTPS, or upload a QR image instead.'; return; }
+  try{ await needJsQR(); }catch(e){ $('camMsg').textContent=e.message; return; }
   try{ camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false}); }
   catch(e){ $('camMsg').textContent='Camera not available: '+(e.name==='NotAllowedError'?'permission was denied. Allow the camera for this site and try again.':e.name); return; }
   const v=$('camvid'); v.srcObject=camStream; await v.play(); $('camwrap').style.display=''; $('camStop').style.display=''; $('camStart').style.display='none';
@@ -647,39 +791,8 @@ $('vJwsBtn').onclick=async()=>{
   renderVerify(await jsonPost('/api/v1/verify/qr',body));
 };
 
-/* ---------- public info ---------- */
+/* ---------- signing-key bundle helper ---------- */
 function bundleKeys(b){ return (b&&b.issuing_certificates&&b.issuing_certificates.jwks&&b.issuing_certificates.jwks.keys)||[]; }
-function b64uJson(seg){ seg=seg.replace(/-/g,'+').replace(/_/g,'/'); while(seg.length%4) seg+='='; return JSON.parse(atob(seg)); }
-$('pHealth').onclick=async()=>{
-  const box=$('pHealthOut'); clear(box);
-  const a=await rawApi('/healthz'), b=await rawApi('/readyz');
-  addAll(box,h('p',{},'Process: ',h('b',{class:'st '+(a.ok?'st-pass':'st-fail')},a.ok?'running':'down')),
-    h('p',{},'Ready to issue: ',h('b',{class:'st '+(b.ok?'st-pass':'st-fail')},b.ok?'yes':'no')),
-    b.body&&b.body.checks?kv(b.body.checks):null, b.body&&b.body.key_error?h('p',{class:'st-fail'},b.body.key_error):null);
-};
-$('pStatus').onclick=async()=>{
-  const box=$('pStatusOut'); clear(box); const r=await rawApi('/api/v1/status-list');
-  if(!r.ok){ box.append(h('div',{class:'msg err'},errText(r.body))); return; }
-  let p=null; try{ p=b64uJson(r.body.jws.split('.')[1]); }catch(e){}
-  addAll(box,kv({revoked_count:r.body.count,issued_at:r.body.issued_at,expires_at:r.body.expires_at}),
-    p?h('details',{},h('summary',{},'Signed list contents (no names, only anonymous ids)'),h('pre',{},JSON.stringify(p,null,2))):null);
-};
-$('pKeys').onclick=async()=>{
-  const box=$('pKeysOut'); clear(box); const r=await rawApi('/.well-known/gov-doc-keys');
-  if(!r.ok){ box.append(h('div',{class:'msg err'},errText(r.body))); return; }
-  const b=r.body;
-  box.append(h('p',{},'Root certificate fingerprint (SHA-256): ',h('span',{class:'mono'},b.root_ca&&b.root_ca.sha256||'-')),
-    h('table',{},h('thead',{},h('tr',{},['Key id','Valid from','Valid to','Revoked'].map(c=>h('th',{},c)))),
-      h('tbody',{},bundleKeys(b).map(k=>h('tr',{},h('td',{class:'mono'},k.kid),h('td',{},k.not_before),h('td',{},k.not_after),
-        h('td',{class:'st '+(k.revoked_at?'st-fail':'st-pass')},k.revoked_at||'no'))))));
-};
-$('pTs').onclick=async()=>{
-  const box=$('pTsOut'); clear(box); const id=$('tsid').value.trim(); if(!id) return;
-  const r=await rawApi('/api/v1/timestamps/'+encodeURIComponent(id));
-  if(!r.ok){ box.append(h('div',{class:'msg err'},errText(r.body))); return; }
-  box.append(kv({doc_id:r.body.doc_id,timestamp_authority:r.body.tsa,time_stamped:r.body.gen_time}),
-    h('details',{},h('summary',{},'Raw timestamp token (base64)'),h('pre',{},r.body.tst)));
-};
 
 /* ---------- boot ---------- */
 applyRole(); showTab('login'); setHH(); $('u').focus();

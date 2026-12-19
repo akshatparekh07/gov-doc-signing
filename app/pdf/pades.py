@@ -91,6 +91,8 @@ def sign_pades_bt(pdf: bytes, signer: Signer, clients, field_name: str = "Issuer
 class PadesResult:
     ok: bool
     detail: str
+    tampered: bool = False      # the file no longer matches what the issuer signed
+    facts: dict | None = None   # what was checked: signature present, digest intact, changes after signing...
 
 
 def check_pades(pdf: bytes, root: x509.Certificate | None, issuing: list[x509.Certificate],
@@ -100,7 +102,8 @@ def check_pades(pdf: bytes, root: x509.Certificate | None, issuing: list[x509.Ce
         r = PdfFileReader(io.BytesIO(pdf), strict=False)
         sigs = r.embedded_signatures
         if not sigs:
-            return PadesResult(False, "no PDF signature present")
+            return PadesResult(False, "the issuer's PDF signature is missing (the file was re-saved or edited)",
+                               tampered=True, facts={"signature_present": False})
         if root is None:
             return PadesResult(False, "no pinned root")
         vc = ValidationContext(
@@ -109,16 +112,19 @@ def check_pades(pdf: bytes, root: x509.Certificate | None, issuing: list[x509.Ce
         ts_vc = ValidationContext(trust_roots=[_a1(c) for c in tsa_roots], allow_fetching=False,
                                   revocation_mode="soft-fail") if tsa_roots else None
         st = validate_pdf_signature(sigs[-1], signer_validation_context=vc, ts_validation_context=ts_vc)
+        facts = {"signature_present": True, "digest_intact": bool(st.intact and st.valid),
+                 "signer_trusted": bool(st.trusted)}
         if not st.intact or not st.valid:
-            return PadesResult(False, "PDF signature digest does not match (file modified)")
-        if not st.trusted:
-            return PadesResult(False, "PDF signer is not trusted")
+            return PadesResult(False, "the bytes of the file no longer match the issuer's signature", True, facts)
         mod = getattr(st, "modification_level", None)
-        if mod is not None and getattr(mod, "name", "") not in ("NONE", "LTA_UPDATES", "FORM_FILLING"):
-            return PadesResult(False, "PDF was changed after signing")
+        facts["changes_after_signing"] = getattr(mod, "name", "NONE") if mod is not None else "NONE"
+        if mod is not None and getattr(mod, "name", "") not in ("NONE", "LTA_UPDATES"):
+            return PadesResult(False, "the file was changed after the issuer signed it", True, facts)
+        if not st.trusted:
+            return PadesResult(False, "PDF signer is not trusted", False, facts)
         if st.timestamp_validity is None or not st.timestamp_validity.valid:
-            return PadesResult(False, "PDF signature timestamp missing or invalid")
-        return PadesResult(True, "ok")
+            return PadesResult(False, "PDF signature timestamp missing or invalid", False, facts)
+        return PadesResult(True, "ok", False, facts)
     except Exception as e:  # noqa: BLE001
         log.info("PAdES validation error: %s", type(e).__name__)
         return PadesResult(False, "PDF signature could not be validated")

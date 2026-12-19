@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Operator recovery: set the email and phone that receive an admin's login codes.
 
-    python scripts/set_admin_contacts.py --username akshat --email you@example.org --phone +14165550123
+    python scripts/set_admin_contacts.py --username chiefadmin --email you@example.org --phone +14165550123
 
 Run it on the server (it needs the same .env.local as the service). From the admin's next login, one code goes to the
 email and another to the phone. Admins can also change their own contacts in the website (Admin -> My login contacts).
