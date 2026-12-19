@@ -20,8 +20,6 @@ from app.schemas.payload import PayloadV1, age_on, parse_payload
 from app.services import consent as _consent
 from app.timestamp.tst_validate import TimestampInvalid, validate_tst
 
-RESULTS = ["VALID", "VALID_WITH_WARNINGS", "EXPIRED", "NOT_YET_VALID", "REVOKED", "INVALID_SIGNATURE",
-           "UNKNOWN_ISSUER", "TIMESTAMP_INVALID", "PHOTO_MISMATCH", "PDF_ALTERED", "MALFORMED"]
 CHECKS = ["format", "algorithm", "issuer", "signature", "timestamp", "schema", "validity_period", "photo",
           "revocation", "pdf_signature"]
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

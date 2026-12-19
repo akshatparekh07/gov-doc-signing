@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -50,16 +47,3 @@ def _add_missing_columns(engine: Engine) -> None:
             for name, ddl in cols.items():
                 if name not in have:
                     cx.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
-
-
-@contextmanager
-def session_scope(factory: Callable[[], Session]) -> Iterator[Session]:
-    s = factory()
-    try:
-        yield s
-        s.commit()
-    except Exception:
-        s.rollback()
-        raise
-    finally:
-        s.close()

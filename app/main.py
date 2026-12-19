@@ -70,17 +70,9 @@ def create_app(settings: Settings | None = None, ctx: AppContext | None = None) 
         app.include_router(r)
     from app.web.verify_page import router as verify_page_router
     app.include_router(verify_page_router)
-    if settings.enable_site:
-        from fastapi.staticfiles import StaticFiles
-
-        from app.web.site import SITE_DIR
-        from app.web.site import router as site_router
-        app.include_router(site_router)
-        app.mount("/site", StaticFiles(directory=str(SITE_DIR)), name="site")
     if settings.enable_test_ui:
         from app.web.routes import router as ui_router
         app.include_router(ui_router)
-    if settings.enable_test_ui and not settings.enable_site:
         # The console is the one website: the front address leads straight to it.
         from fastapi.responses import RedirectResponse
 

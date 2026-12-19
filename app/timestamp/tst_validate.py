@@ -59,12 +59,6 @@ def parse_tst(token_der: bytes) -> tuple[cms.SignedData, tsp.TSTInfo]:
         raise TimestampInvalid("timestamp token is not parseable") from e
 
 
-def tst_imprint(token_der: bytes) -> tuple[str, bytes]:
-    _, info = parse_tst(token_der)
-    mi = info["message_imprint"]
-    return mi["hash_algorithm"]["algorithm"].native, mi["hashed_message"].native
-
-
 def _find_signer_cert(sd: cms.SignedData, token_certs: list[x509.Certificate]) -> x509.Certificate:
     si = sd["signer_infos"][0]
     sid = si["sid"]

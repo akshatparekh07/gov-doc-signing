@@ -165,24 +165,13 @@ The QR printed on the PDF and shown to the holder holds only a short link, `<PUB
 - `PUBLIC_BASE_URL` (default `http://localhost:8000`) is what gets printed in new QR codes. A phone cannot reach `localhost`.
 - `bash start.sh --lan` sets it to this computer's Wi-Fi address and lets other devices open **only** `/v/...` links (`LAN_PUBLIC_ONLY=true`; the console and API stay local). Documents issued earlier keep the address they were printed with; the holder's on-screen QR always uses the current one.
 
-## The website (served at `/`)
+## The website
 
-A real, mobile-first website on top of the same REST API (no build step, no inline scripts; strict CSP):
-
-| Who | Where | What |
-|---|---|---|
-| Anyone, no account | `/` | Scan a QR with the camera, upload a PDF or a QR picture, or paste the link. Plain-language result (green / amber / red) with the photo and details. |
-| Holder | `#/wallet` | Documents as cards (name, number, photo, expiry), full-screen QR, share / copy link, QR image, signed PDF, "check my own copy". |
-| Officer | `#/staff` | Step-by-step issuing (type, details, photo from the phone camera, review), printable handover slip with the activation code, find by scanning a QR, revoke, new activation code. |
-| Admin | `#/staff` | People (authenticator QR for new staff), audit trail and chain check, signing-key rotation. |
-
-Also: installable on a phone (PWA), light and dark mode, keyboard and screen-reader friendly, friendly error messages,
-automatic sign-out after inactivity (staff 15 min, holders 30 min), refresh token kept per tab only.
-The service worker caches only the static site files, never API data. `ENABLE_SITE=false` turns the site off;
-`ENABLE_TEST_UI=true` adds the developer console at `/ui/`.
+The console at `/ui/` is the one website (`ENABLE_TEST_UI=true`, set by `start.sh` and `deploy/production.env.example`);
+`/` redirects to it. It calls only the public REST API. Verification result pages for QR links are served at `/v/...`.
 
 Production notes: set `PUBLIC_BASE_URL=https://your.domain` (it is printed into every QR), serve over HTTPS (phones only
-allow the camera on HTTPS or localhost), keep `ENABLE_TEST_UI=false`, and use PostgreSQL, a KMS/HSM for the issuing key
+allow the camera on HTTPS or localhost), and use PostgreSQL, a KMS/HSM for the issuing key
 and a public RFC 3161 TSA.
 
 ## Admin login codes (email + SMS) and officer codes

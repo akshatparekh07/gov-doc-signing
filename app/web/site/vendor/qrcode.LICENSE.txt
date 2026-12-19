@@ -1,4 +1,0 @@
-qrcode-generator 1.4.4 (https://github.com/kazuhikoarase/qrcode-generator)
-Copyright (c) 2009 Kazuhiko Arase. Licensed under the MIT license.
-"QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
-Used in the browser only, to draw the authenticator-setup QR for new staff accounts.

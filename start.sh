@@ -44,7 +44,6 @@ VAULT_KEY='$(rand_b64)'
 JWT_SECRET='$(rand_url)'
 TSA_URLS='dev-local:dev'
 ENABLE_TEST_UI='true'
-ENABLE_SITE='false'
 OTP_CONSOLE_MODE='true'
 SETUP_TOKEN='$(rand_url)'
 # Admin login codes go to the admin's email and phone. OTP_CONSOLE_MODE prints them in this terminal (TESTING ONLY).

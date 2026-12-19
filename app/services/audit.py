@@ -228,7 +228,3 @@ class AuditService:
             if seq not in seen:
                 return (seq, "entry missing from JSONL file")
         return None
-
-
-def b64(b: bytes) -> str:
-    return base64.b64encode(b).decode()

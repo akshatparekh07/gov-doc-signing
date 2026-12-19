@@ -1,13 +1,9 @@
-"""The public website: served at /, strict headers, no inline script, wallet and officer endpoints it relies on."""
+"""API endpoints behind the website: holder wallet, officer document list, rate-limit message."""
 from __future__ import annotations
-
-import re
-from pathlib import Path
 
 from tests.conftest import issue
 
 HOLDER_PW = "Holder-Passw0rd-1"
-SITE = Path(__file__).resolve().parents[2] / "app" / "web" / "site"
 
 
 def _holder(client, actors, officer, name):
@@ -17,40 +13,10 @@ def _holder(client, actors, officer, name):
     return b, actors.login(name, HOLDER_PW)
 
 
-def test_home_page_and_app_files_are_served_with_strict_headers(client):
-    r = client.get("/")
-    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
-    csp = r.headers["content-security-policy"]
-    assert "script-src 'self'" in csp and "'unsafe-inline'" not in csp and "frame-ancestors 'none'" in csp
-    assert r.headers["permissions-policy"].startswith("camera=(self)")
-    assert "<script>" not in r.text and "onclick=" not in r.text and "style=" not in r.text
-    for path, ctype in (("/site/site.css", "text/css"), ("/site/js/app.js", "javascript"), ("/sw.js", "javascript"),
-                        ("/manifest.webmanifest", "manifest+json"), ("/site/vendor/jsqr.js", "javascript"),
-                        ("/site/icons/icon-192.png", "image/png")):
-        x = client.get(path)
-        assert x.status_code == 200 and ctype in x.headers["content-type"], path
-    assert client.get("/sw.js").headers["service-worker-allowed"] == "/"
-    assert client.get("/api/v1/status-list").headers["content-security-policy"].startswith("default-src 'none'")
-
-
-def test_site_code_has_no_inline_styles_or_unsafe_sinks():
-    """The CSP forbids inline styles and scripts; keep the sources honest so a change cannot break that quietly."""
-    for f in (SITE / "js").glob("*.js"):
-        src = f.read_text()
-        assert not re.search(r"\.innerHTML\s*=|insertAdjacentHTML|document\.write|\beval\(|new Function\(", src), f.name
-        assert "setAttribute('style'" not in src, f.name
-    assert "style=" not in (SITE / "index.html").read_text()
-
-
-def test_site_can_be_switched_off(settings, ctx):
-    from fastapi.testclient import TestClient
-
-    from app.main import create_app
-    settings.enable_site = False
-    with TestClient(create_app(settings, ctx)) as c:
-        r = c.get("/", follow_redirects=False)
-        assert r.status_code == 307 and r.headers["location"] == "/ui/"  # the console is the front page
-        assert c.get("/site/site.css").status_code == 404
+def test_front_page_leads_to_the_console(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/ui/"
+    assert client.get("/site/site.css").status_code == 404 and client.get("/sw.js").status_code == 404
 
 
 def test_wallet_list_has_name_and_number_and_photo_is_owner_only(client, officer, actors):

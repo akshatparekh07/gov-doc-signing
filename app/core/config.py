@@ -66,7 +66,6 @@ class Settings(BaseModel):
     disclosure_mode: str = "consent"  # consent: officers see the basic result; full details need the holder's code
     photo_checks: str = "strict"  # strict: face + quality + not-a-drawing checks; basic: format only (tests/demo)
     telegram_bot_token: str | None = None  # free alternative to SMS: the phone code arrives in Telegram
-    enable_site: bool = True
     enable_age_derivation: bool = True
     enable_docs: bool = False  # Swagger UI (dev only)
     licence_classes: list[str] = Field(default_factory=lambda: list(DEFAULT_CLASSES))
@@ -81,7 +80,6 @@ class Settings(BaseModel):
     access_ttl_s: int = 15 * 60
     refresh_ttl_officer_s: int = 8 * 3600
     refresh_ttl_holder_s: int = 7 * 24 * 3600
-    activation_ttl_s: int = 14 * 24 * 3600
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -117,7 +115,6 @@ class Settings(BaseModel):
             "disclosure_mode": e.get("DISCLOSURE_MODE", "consent"),
             "photo_checks": e.get("PHOTO_CHECKS", "strict"),
             "telegram_bot_token": e.get("TELEGRAM_BOT_TOKEN") or _read_secret_file(e.get("TELEGRAM_BOT_TOKEN_FILE")),
-            "enable_site": _bool("ENABLE_SITE", True),
             "enable_age_derivation": _bool("ENABLE_AGE_DERIVATION", True),
             "enable_docs": _bool("ENABLE_DOCS", False),
             "cors_origins": _list("CORS_ORIGINS", []),

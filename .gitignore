@@ -20,3 +20,6 @@ __pycache__/
 *.bak
 *.zip
 .DS_Store
+
+# output of scripts/demo.py
+demo-output/

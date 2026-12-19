@@ -41,8 +41,6 @@ TITLES = {
     "NATIONAL_ID": ("NATIONAL ID CARD", "CARTE D'IDENTITÉ NATIONALE"),
     "HEALTH_CARD": ("HEALTH CARD", "CARTE-SANTÉ"),
 }
-EYE_FR = {"BLK": "BLK", "BLU": "BLU", "BRN": "BRN", "GRY": "GRY", "GRN": "GRN", "HAZ": "HAZ", "MAR": "MAR",
-          "PNK": "PNK", "DIC": "DIC", "UNK": "UNK"}
 
 
 def _t(s: object) -> str:
@@ -333,7 +331,3 @@ def field_texts(payload: dict) -> dict[str, str]:
     if addr:
         out["ADDRESS"] = _t(" | ".join(addr))
     return out
-
-
-# kept so older imports keep working
-render_licence_pdf = render_document_pdf
