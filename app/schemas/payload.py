@@ -46,6 +46,13 @@ def age_on(dob: dt.date, on: dt.date) -> int:
     return on.year - dob.year - ((on.month, on.day) < (dob.month, dob.day))
 
 
+# Canadian addressing (ISO 3166-2:CA province and territory codes; Canada Post postal-code format).
+# The first letter of a postal code identifies the province or territory it belongs to.
+CA_FSA = {"AB": "T", "BC": "V", "MB": "R", "NB": "E", "NL": "A", "NS": "B", "NT": "X", "NU": "X", "ON": "KLMNP",
+          "PE": "C", "QC": "GHJ", "SK": "S", "YT": "Y"}
+CA_POSTAL_RE = re.compile(r"^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] ?\d[ABCEGHJ-NPRSTV-Z]\d$")
+
+
 class Address(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     street: str = Field(min_length=1, max_length=100)
@@ -53,6 +60,22 @@ class Address(BaseModel):
     region: str = Field(min_length=1, max_length=100)
     postal_code: str = Field(min_length=1, max_length=100)
     country: str = Field(pattern=r"^[A-Z]{2}$")  # ISO 3166-1 alpha-2
+
+    @model_validator(mode="after")
+    def _canadian_address(self):
+        if self.country != "CA":
+            return self
+        region = self.region.upper()
+        if region not in CA_FSA:
+            raise ValueError("region must be a Canadian province or territory code, e.g. ON, QC, BC")
+        postal = self.postal_code.upper().strip()
+        if not CA_POSTAL_RE.match(postal):
+            raise ValueError("postal code must look like A1A 1A1")
+        postal = postal.replace(" ", "")
+        if postal[0] not in CA_FSA[region]:
+            raise ValueError(f"postal code {postal[:3]} does not belong to {region}")
+        self.region, self.postal_code = region, f"{postal[:3]} {postal[3:]}"
+        return self
 
 
 class Issuer(BaseModel):
@@ -71,11 +94,14 @@ class LicenceInput(BaseModel):
     licence_classes: list[str] = Field(min_length=1, max_length=12)
     issue_date: dt.date | None = None
     expiry_date: dt.date | None = None
-    sex: SEX | None = None
-    height_cm: int | None = Field(default=None, ge=50, le=260)
-    eye_colour: EYE | None = None
+    sex: SEX                                                  # required on a Canadian-style licence
+    height_cm: int = Field(ge=50, le=260)                     # required
+    eye_colour: EYE                                           # required
     conditions: list[CONDITIONS] | None = None
     holder_id: str | None = Field(default=None, description="Existing holder to attach the licence to")
+    holder_phone: str | None = Field(default=None, max_length=24, description=(
+        "The holder's mobile number (+14165550123). Not printed or signed; used only to send the holder's "
+        "consent code when an officer asks for full details."))
 
     _fam = field_validator("family_name", "given_names")(_strict_name)
 
@@ -182,6 +208,7 @@ class _InputBase(BaseModel):
     issue_date: dt.date | None = None
     expiry_date: dt.date | None = None
     holder_id: str | None = Field(default=None, description="Existing holder to attach the document to")
+    holder_phone: str | None = Field(default=None, max_length=24, description="Holder's mobile number for consent codes")
     _fam = field_validator("family_name", "given_names")(_strict_name)
 
 

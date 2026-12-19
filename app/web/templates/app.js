@@ -148,7 +148,7 @@ async function doLogin(user, pass, codeOverride){
   let r = await jsonPost('/api/v1/auth/login',{username:user,password:pass});
   if (r.ok && r.body.mfa_required && r.body.mfa_kind==='otp'){
     S.otp={token:r.body.mfa_token,user};
-    return {ok:false,otp:true,period:r.body.mfa_period_s,body:{detail:'Codes sent to '+r.body.sent_to.email+' and '+r.body.sent_to.phone+'.'}};
+    return {ok:false,otp:true,period:r.body.mfa_period_s,body:{detail:r.body.sent_to.email?'Codes sent to '+r.body.sent_to.email+' and '+r.body.sent_to.phone+'.':'A code was sent to '+r.body.sent_to.phone+'.'},single:!r.body.sent_to.email};
   }
   if (r.ok && r.body.mfa_required){
     let code = codeOverride || $('totp').value.trim();
@@ -168,19 +168,25 @@ $('loginBtn').onclick = async()=>{
   hideMsg('loginMsg');
   const user=$('u').value.trim();
   const r = await doLogin(user,$('p').value);
-  if (r.otp){ $('otpSent').textContent=r.body.detail+' They work for '+(r.period>=60?Math.round(r.period/60)+' minutes':r.period+' seconds')+'. Type both quickly, or press "Send new codes".'; $('otpBox').style.display=''; $('eotp').value=$('potp').value=''; $('eotp').focus(); return; }
+  if (r.otp){ showOtpBox(r); return; }
   if (r.ok){ $('totp').value=''; setMsg('loginMsg','ok','Logged in as '+S.role+'.');
     showTab({admin:'admin',officer:'officer',holder:'holder'}[S.role]||'login'); }
   else setMsg('loginMsg','err', r.status===429?'Too many attempts. Wait a minute and retry.':errText(r.body)+(r.status===401?'  Check: (1) the username and password, (2) the code is from the secret of THIS account (a --reset makes a new one), (3) officer codes last an hour, admin codes 30 seconds: use the current one.':''));
 };
 
+function showOtpBox(r){
+  const single=!!r.single||!/email|@|\*\*\*/i.test(r.body.detail)&&!/ and /.test(r.body.detail);
+  S.otpSingle=single; $('eotp').parentElement.style.display=single?'none':'';
+  $('otpSent').textContent=r.body.detail+' '+(single?'It works':'They work')+' for '+(r.period>=60?Math.round(r.period/60)+' minutes':r.period+' seconds')+'. Type '+(single?'it':'both')+' quickly, or press "Send new codes".';
+  $('otpBox').style.display=''; $('eotp').value=$('potp').value=''; (single?$('potp'):$('eotp')).focus();
+}
 function otpDone(r){
   if(r.ok){ S.access=r.body.access_token; S.refresh=r.body.refresh_token; S.role=r.body.role; S.username=S.otp.user; S.otp=null;
     $('otpBox').style.display='none'; $('p').value=''; applyRole(); setMsg('loginMsg','ok','Logged in as '+S.role+'.'); showTab({admin:'admin',officer:'officer',holder:'holder'}[S.role]||'login'); }
   else setMsg('loginMsg','err',r.status===401?'Those codes are not right or have expired. Check both codes, or press "Send new codes".':errText(r.body));
 }
 $('otpBtn').onclick=async()=>{ hideMsg('loginMsg'); if(!S.otp) return;
-  otpDone(await jsonPost('/api/v1/auth/mfa/verify',{mfa_token:S.otp.token,email_code:$('eotp').value.trim(),phone_code:$('potp').value.trim()})); };
+  otpDone(await jsonPost('/api/v1/auth/mfa/verify',{mfa_token:S.otp.token,email_code:S.otpSingle?undefined:$('eotp').value.trim(),phone_code:$('potp').value.trim()})); };
 $('otpResend').onclick=async()=>{ hideMsg('loginMsg'); if(!S.otp) return;
   const r=await jsonPost('/api/v1/auth/mfa/resend',{mfa_token:S.otp.token});
   if(r.ok){ S.otp.token=r.body.mfa_token; $('eotp').value=$('potp').value=''; setMsg('loginMsg','ok','New codes sent. The earlier ones no longer work. They last '+r.body.mfa_period_s+' seconds.'); }
@@ -401,12 +407,20 @@ let camStream=null, camTimer=null, camBusy=false;
 function useHolder(id){ $('hid').value=id||''; showTab('officer'); $('dtype').focus(); $('hid').scrollIntoView({behavior:'smooth',block:'center'}); toast('Holder id filled in. Choose the document type and issue.','ok'); }
 let samplePhotoBlob=null;
 function previewPhoto(blob){ const fr=new FileReader(); fr.onload=()=>{ const img=$('photoPrev'); img.src=fr.result; img.style.display=''; }; fr.readAsDataURL(blob); }
-$('photo').onchange=()=>{ samplePhotoBlob=null; if($('photo').files[0]) previewPhoto($('photo').files[0]); };
+async function checkPhoto(blob){
+  hideMsg('photoMsg'); if(S.role!=='officer') return;
+  const fd=new FormData(); fd.append('photo',blob,'photo.jpg'); setMsg('photoMsg','info','Checking the photo...');
+  const r=await api('/api/v1/issuer/photo-check',{method:'POST',body:fd});
+  if(!r.ok){ setMsg('photoMsg','err',errText(r.body)); return; }
+  if(r.body.ok) setMsg('photoMsg','ok','Photo accepted: one clear, front-facing face.');
+  else setMsg('photoMsg','err','This photo cannot be used: '+(r.body.problems||[]).join(' '));
+}
+$('photo').onchange=()=>{ samplePhotoBlob=null; const f=$('photo').files[0]; if(f){ previewPhoto(f); checkPhoto(f); } };
 $('samplePhoto').onclick=()=>{
   const c=h('canvas',{width:300,height:400}); const g=c.getContext('2d');
   g.fillStyle='#c8d2e1'; g.fillRect(0,0,300,400); g.fillStyle='#96786a'; g.beginPath(); g.ellipse(150,140,60,75,0,0,7); g.fill();
   g.fillStyle='#3c5078'; g.fillRect(60,230,180,170); g.fillStyle='#780000'; g.font='16px sans-serif'; g.fillText('SPECIMEN PHOTO',80,28);
-  c.toBlob(b=>{ samplePhotoBlob=b; $('photo').value=''; previewPhoto(b); },'image/jpeg',0.9);
+  c.toBlob(b=>{ samplePhotoBlob=b; $('photo').value=''; previewPhoto(b); checkPhoto(b); },'image/jpeg',0.9);
 };
 function printSlip(b,data){
   document.querySelectorAll('.slip').forEach(x=>x.remove());
@@ -427,7 +441,8 @@ $('issueBtn').onclick = async()=>{
   const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
   const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
   if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
-    if($('eye').value) data.eye_colour=$('eye').value; if($('hgt').value) data.height_cm=parseInt($('hgt').value,10);
+    if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
+    data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
     const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds; }
   if(t==='NATIONAL_ID') data.address=addr();
   if(t==='PASSPORT'){ data.nationality=$('nat').value.trim().toUpperCase(); data.place_of_birth=$('pob').value.trim(); }
@@ -436,6 +451,7 @@ $('issueBtn').onclick = async()=>{
   if($('sex').value && t!=='HEALTH_CARD') data.sex=$('sex').value;
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
+  if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
   const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
@@ -469,19 +485,47 @@ $('revokeBtn').onclick=async()=>{
 };
 
 /* ---------- holder ---------- */
+let actChallenge=null, acctExists=false;
+function setActMode(exists){
+  acctExists=exists; actChallenge=null; $('hotpWrap').style.display='none'; $('hotp').value='';
+  $('acWrap').style.display=exists?'none':''; $('hpLabel').textContent=exists?'Your password':'Choose a password';
+  $('hp').autocomplete=exists?'current-password':'new-password';
+  $('activateBtn').textContent=exists?'Log in':'Activate and log in';
+}
+$('hu').addEventListener('change',async()=>{
+  const name=$('hu').value.trim(); hideMsg('actHint'); if(name.length<3) return;
+  const r=await jsonPost('/api/v1/auth/username-status',{username:name});
+  if(!r.ok) return; setActMode(!!r.body.exists);
+  if(r.body.exists) setMsg('actHint','info','You already have an account with this username. Type your password and press Log in.');
+  else setMsg('actHint','info','No account with this username yet. Activate it with your secret key.');
+});
 $('activateBtn').onclick=async()=>{
-  hideMsg('activateMsg');
-  const r=await jsonPost('/api/v1/auth/holder/activate',{activation_code:$('ac').value.trim(),username:$('hu').value.trim(),password:$('hp').value});
-  if(!r.ok){
-    if(r.status===422 && /exist|taken/i.test(JSON.stringify(r.body))){
-      // Already activated: if the same password works, simply log them in.
-      const l0=await doLogin($('hu').value.trim(),$('hp').value);
-      if(l0.ok && S.role){ setMsg('activateMsg','ok','This account was already activated. You are logged in.'); loadMyDocs(); return; }
-      setMsg('activateMsg','err','That username is already taken. If it is yours, type your password and press the button again to log in. Otherwise choose another username.'); return;
-    }
-    setMsg('activateMsg','err',errText(r.body)); return; }
-  const l=await doLogin($('hu').value.trim(),$('hp').value);
+  hideMsg('activateMsg'); const user=$('hu').value.trim();
+  if(acctExists){ const l=await doLogin(user,$('hp').value);
+    if(l.otp){ showOtpBox(l); showTab('login'); return; }
+    if(l.ok&&S.role){ setMsg('activateMsg','ok','Logged in.'); loadMyDocs(); return; }
+    setMsg('activateMsg','err',errText(l.body)); return; }
+  const body={activation_code:$('ac').value.trim(),username:user,password:$('hp').value};
+  if(!actChallenge){
+    const st=await jsonPost('/api/v1/auth/holder/activate/start',{activation_code:body.activation_code});
+    if(!st.ok){ setMsg('activateMsg','err',errText(st.body)); return; }
+    if(st.body.otp_required){ actChallenge=st.body.challenge_id; $('hotpWrap').style.display=''; $('hotp').focus();
+      $('activateBtn').textContent='Confirm and activate';
+      setMsg('activateMsg','info','A code was sent to '+st.body.sent_to.phone+'. Type it above, then press the button again.'); return; }
+  } else { body.challenge_id=actChallenge; body.otp=$('hotp').value.trim(); }
+  const r=await jsonPost('/api/v1/auth/holder/activate',body);
+  if(!r.ok){ setMsg('activateMsg','err',r.status===401&&actChallenge?'That phone code is wrong or expired. Press the button again after re-entering, or reload to get a new one.':errText(r.body)); return; }
+  actChallenge=null; setActMode(true);
+  const l=await doLogin(user,$('hp').value);
+  if(l.otp){ showOtpBox(l); showTab('login'); setMsg('loginMsg','ok','Account created. Enter the new phone code to log in.'); return; }
   setMsg('activateMsg','ok','Account created'+(l.ok?' and logged in.':'. Log in on the Log in tab.')); if(l.ok) loadMyDocs();
+};
+$('docLoginBtn').onclick=async()=>{
+  hideMsg('docLoginMsg');
+  const r=await jsonPost('/api/v1/auth/holder/doc-login/start',{document_number:$('dn').value.trim(),secret_key:$('dsk').value.trim()});
+  if(!r.ok){ setMsg('docLoginMsg','err',r.status===401?'Those details do not match an account.':errText(r.body)); return; }
+  $('dsk').value=''; S.otp={token:r.body.mfa_token,user:'holder'};
+  showOtpBox({single:true,period:r.body.mfa_period_s,body:{detail:'A code was sent to '+r.body.sent_to.phone+'.'}}); showTab('login');
 };
 async function loadMyDocs(){
   hideMsg('holderMsg'); const box=$('myDocs'); clear(box);
@@ -559,6 +603,34 @@ async function shareDoc(d,img){
   if(link){ try{ await navigator.clipboard.writeText(link); toast('Link copied. Anyone with it can check this document.','ok'); return; }catch(e){} }
   toast('Sharing is not available here. Use Download QR.','err');
 }
+const INTEG_ICON={ok:'✔',changed:'✘',note:'ℹ'};
+function integritySection(list){
+  const bad=list.filter(i=>i.status==='changed');
+  const box=h('div',{style:'margin:1rem 0 .3rem'},h('h3',{style:'margin:0 0 .4rem;font-size:1rem'},bad.length?'What was changed in this PDF':'PDF file checks'));
+  list.forEach(i=>{
+    const row=h('div',{style:'padding:.35rem .6rem;margin:.25rem 0;border-radius:8px;border:1px solid '+(i.status==='changed'?'#e8a5a5':'#d6dde6')+';background:'+(i.status==='changed'?'#fdeeee':'#f8fafc')},
+      h('b',{},(INTEG_ICON[i.status]||'')+' '+i.title+': '),i.detail);
+    (i.changes||[]).forEach(c=>row.append(h('div',{style:'margin-left:1rem;font-size:.85rem'},
+      (c.field?c.field+' — ':'')+'signed: ',h('b',{},c.signed==null?'(nothing)':c.signed),'  ·  the page shows: ',h('b',{style:'color:var(--bad)'},c.page_shows==null?'(removed)':c.page_shows))));
+    box.append(row); });
+  return box;
+}
+function consentBox(b){
+  const did=b.document&&b.document.doc_id; const box=h('div',{class:'msg info',style:'display:block;margin-top:.8rem'});
+  const out=h('div',{}); const msg=h('div',{class:'msg'});
+  const ask=h('button',{class:'sec'},'Ask the holder for permission to see full details');
+  const code=h('input',{placeholder:'6-digit code from the holder',inputmode:'numeric',maxlength:'6',style:'display:none;max-width:14rem'});
+  const go=h('button',{style:'display:none'},'Show full details'); let cid=null;
+  ask.onclick=async()=>{ ask.disabled=true; const r=await jsonPost('/api/v1/issuer/consent/request',{doc_id:did}); ask.disabled=false;
+    if(!r.ok){ setMsgEl(msg,'err',errText(r.body)); return; } cid=r.body.challenge_id;
+    setMsgEl(msg,'ok','A code was sent to '+r.body.sent_to+'. Ask the holder to read it to you.'); code.style.display=''; go.style.display=''; };
+  go.onclick=async()=>{ const r=await jsonPost('/api/v1/issuer/consent/confirm',{challenge_id:cid,code:code.value.trim()});
+    if(!r.ok){ setMsgEl(msg,'err',errText(r.body)); return; } clear(out); const d=Object.assign({},r.body.document); delete d.photo;
+    out.append(h('h3',{style:'margin:.6rem 0 .3rem;font-size:1rem'},'Full details (holder agreed)'),kv(d)); code.style.display=go.style.display=ask.style.display='none'; msg.style.display='none'; };
+  addAll(box,h('div',{},'Only basic details are shown. Full details (date of birth, address, height, eye colour...) need the holder\'s permission.'),ask,code,go,msg,out);
+  return box;
+}
+function setMsgEl(el,kind,text){ el.className='msg '+kind; el.textContent=text; el.style.display='block'; }
 function badgeClass(res){ return res==='VALID'?'b-ok':res==='VALID_WITH_WARNINGS'?'b-warn':'b-bad'; }
 function renderVerify(r){
   const box=$('vresult'); clear(box); const b=r.body;
@@ -576,6 +648,8 @@ function renderVerify(r){
     card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Signed data'),
       h('div',{class:'vwrap'},photo?h('img',{src:photo,alt:'Signed photo'}):null,h('div',{style:'flex:1;min-width:260px'},kv(d))));
   }
+  if(b.disclosure==='basic'&&S.role==='officer'&&b.document) card.append(consentBox(b));
+  if(b.integrity&&b.integrity.length) card.append(integritySection(b.integrity));
   if(b.derived) card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Age checks'),kv(b.derived));
   if(b.issuance) card.append(h('h3',{style:'margin:1rem 0 .3rem;font-size:1rem'},'Issued by'),kv(b.issuance));
   card.append(h('details',{},h('summary',{},'Raw response'),h('pre',{},JSON.stringify(Object.assign({},b,b.document?{document:Object.assign({},b.document,{photo:b.document.photo?'(image)':undefined})}:{}),null,2))));

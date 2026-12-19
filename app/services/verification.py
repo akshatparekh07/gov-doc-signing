@@ -12,14 +12,16 @@ from pydantic import ValidationError
 from app.crypto import jws
 from app.crypto.canonical import sha512
 from app.db.models import Document
+from app.pdf import integrity as pdf_integrity
 from app.pdf import pades
 from app.pdf.extract import PDFFormatError, extract_credential
 from app.qr import codec
 from app.schemas.payload import PayloadV1, age_on, parse_payload
+from app.services import consent as _consent
 from app.timestamp.tst_validate import TimestampInvalid, validate_tst
 
 RESULTS = ["VALID", "VALID_WITH_WARNINGS", "EXPIRED", "NOT_YET_VALID", "REVOKED", "INVALID_SIGNATURE",
-           "UNKNOWN_ISSUER", "TIMESTAMP_INVALID", "PHOTO_MISMATCH", "MALFORMED"]
+           "UNKNOWN_ISSUER", "TIMESTAMP_INVALID", "PHOTO_MISMATCH", "PDF_ALTERED", "MALFORMED"]
 CHECKS = ["format", "algorithm", "issuer", "signature", "timestamp", "schema", "validity_period", "photo",
           "revocation", "pdf_signature"]
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -136,6 +138,7 @@ class VerificationService:
         payload: PayloadV1 | None = None
         tst_info = None
         kid = None
+        integrity: list[dict] = []
         try:
             # 1: format
             try:
@@ -197,25 +200,49 @@ class VerificationService:
             if payload.doc_id in revoked:
                 raise _Stop("REVOKED", "revocation", "document has been revoked")
             checks["revocation"] = "pass"
-            # 10: PAdES (warning only)
+            # 10: the PDF file itself: signature over every byte, then what is printed on the page
             if mode == "pdf":
                 res = pades.check_pades(pdf or b"", trust.root, list(trust.issuing.values()), trust.tsa_roots)
+                facts = res.facts or {}
+                integrity.append({
+                    "check": "file_signature", "title": "Issuer's signature covers every byte of the file",
+                    "status": "changed" if res.tampered else ("ok" if res.ok else "note"),
+                    "detail": ("No byte of the file was changed since the issuer signed it." if res.ok
+                               else res.detail)})
+                if facts.get("changes_after_signing") not in (None, "NONE"):
+                    integrity[-1]["detail"] += f" (kind of change: {facts['changes_after_signing']})"
+                from app.services import verifylink
+
+                def _qr_ok(text: str) -> bool:
+                    tok = verifylink.token_from_url(text)
+                    return bool(tok) and verifylink.parse_token(ctx.settings.vault_key, tok) == payload.doc_id
+
+                integrity.extend(pdf_integrity.inspect_pdf(
+                    pdf or b"", payload.model_dump(mode="json", exclude_none=True), photo, _qr_ok))
+                altered = res.tampered or any(i["status"] == "changed" for i in integrity)
+                if altered:
+                    checks["pdf_signature"] = "fail"
+                    raise _Stop("PDF_ALTERED", "pdf_signature",
+                                "This PDF was changed after it was issued. Do not trust what it shows: the "
+                                "authentic signed record is displayed below.")
                 if res.ok:
                     checks["pdf_signature"] = "pass"
                 else:
                     checks["pdf_signature"] = "warn"
-                    warnings.append({"code": "PDF_MODIFIED", "message":
-                                     "The PDF file was modified after issuance. Only the returned data is trustworthy."})
+                    warnings.append({"code": "PDF_SIGNATURE_UNCHECKED", "message":
+                                     "The PDF's own signature could not be fully checked (" + res.detail + "). "
+                                     "The signed data below was verified."})
             else:
                 checks["pdf_signature"] = "skipped"
             result = "VALID_WITH_WARNINGS" if warnings else "VALID"
             return self._response(result, checks, warnings, doc=doc, payload=payload, tst_info=tst_info,
-                                  kid=kid, tsa_name=tst_info.tsa_name if tst_info else None)
+                                  kid=kid, tsa_name=tst_info.tsa_name if tst_info else None, integrity=integrity)
         except _Stop as stop:
             checks[stop.check] = "fail"
-            show_doc = doc if stop.result in ("EXPIRED", "NOT_YET_VALID", "REVOKED", "PHOTO_MISMATCH") else None
+            show_doc = doc if stop.result in ("EXPIRED", "NOT_YET_VALID", "REVOKED", "PHOTO_MISMATCH",
+                                              "PDF_ALTERED") else None
             return self._response(stop.result, checks, warnings, doc=show_doc, payload=payload if show_doc else None,
-                                  tst_info=tst_info, kid=kid, message=stop.message)
+                                  tst_info=tst_info, kid=kid, message=stop.message, integrity=integrity)
 
     def _check_timestamp(self, parsed, raw, cert, kid, tst, mode, checks, warnings):
         ctx = self.ctx
@@ -269,7 +296,8 @@ class VerificationService:
 
     def _response(self, result: str, checks: dict, warnings: list, *, doc: dict | None = None,
                   payload: PayloadV1 | None = None, tst_info=None, kid: str | None = None,
-                  tsa_name: str | None = None, message: str | None = None) -> dict:
+                  tsa_name: str | None = None, message: str | None = None,
+                  integrity: list | None = None) -> dict:
         ctx = self.ctx
         if not isinstance(checks, dict) or "format" not in checks or len(checks) < len(CHECKS):
             full = {k: "not_run" for k in CHECKS}
@@ -279,6 +307,8 @@ class VerificationService:
                      "warnings": warnings}
         if message:
             out["message"] = message
+        if integrity:
+            out["integrity"] = integrity
         if doc is not None:
             out["document"] = doc
             if ctx.settings.enable_age_derivation and payload is not None:
@@ -291,6 +321,8 @@ class VerificationService:
                 "timestamp_authority": tst_info.tsa_name if tst_info else None,
                 "timestamped_at": _iso(tst_info.gen_time) if tst_info else None,
             }
+        if ctx.settings.disclosure_mode == "consent" and not _consent.FULL_DISCLOSURE.get():
+            _consent.redact(out)
         return out
 
 

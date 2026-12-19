@@ -320,6 +320,7 @@
         <div><label for="dtype">Document type</label><select id="dtype">
           <option value="DRIVERS_LICENCE">Driver's licence</option><option value="PASSPORT">Passport</option>
           <option value="NATIONAL_ID">National ID card</option><option value="HEALTH_CARD">Health card</option></select></div>
+        <div><label for="hphone">Holder's mobile number *</label><input id="hphone" placeholder="+14165550123" autocomplete="off"><div class="hint">Codes that let an officer see full details are sent here. Use the number on the document.</div></div>
         <div><label for="hid">Existing holder id (optional)</label><input id="hid" placeholder="attach to a holder who already has an account"></div>
       </div>
       <div class="grid">
@@ -327,9 +328,9 @@
         <div><label for="gn">Given names</label><input id="gn" value="Jane Marie"></div>
         <div><label for="dob">Date of birth (YYYY-MM-DD)</label><input id="dob" value="1998-04-12"></div>
         <div data-for="DRIVERS_LICENCE"><label for="cls">Licence classes (comma separated)</label><input id="cls" value="G"></div>
-        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label for="sex">Sex</label><select id="sex"><option value="">(not stated)</option><option>F</option><option>M</option><option>X</option></select></div>
-        <div data-for="DRIVERS_LICENCE"><label for="hgt">Height (cm)</label><input id="hgt" type="number" min="50" max="260" placeholder="optional"></div>
-        <div data-for="DRIVERS_LICENCE"><label for="eye">Eye colour</label><select id="eye"><option value="">(not stated)</option></select></div>
+        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label for="sex">Sex *</label><select id="sex"><option value="">(choose)</option><option>F</option><option>M</option><option>X</option></select></div>
+        <div data-for="DRIVERS_LICENCE"><label for="hgt">Height (cm) *</label><input id="hgt" type="number" min="50" max="260" placeholder="required, e.g. 168"></div>
+        <div data-for="DRIVERS_LICENCE"><label for="eye">Eye colour *</label><select id="eye"><option value="">(choose)</option></select></div>
         <div><label for="issd">Issue date (optional)</label><input id="issd" placeholder="YYYY-MM-DD"></div>
         <div><label for="expd">Expiry date (optional)</label><input id="expd" placeholder="YYYY-MM-DD"></div>
       </div>
@@ -344,13 +345,14 @@
       <div class="grid" data-for="DRIVERS_LICENCE NATIONAL_ID">
         <div><label for="st">Street</label><input id="st" value="123 Example Street, Unit 4"></div>
         <div><label for="city">City</label><input id="city" value="Sampletown"></div>
-        <div><label for="reg">Region</label><input id="reg" value="Demo Province"></div>
-        <div><label for="pc">Postal code</label><input id="pc" value="A1A 1A1"></div>
-        <div><label for="cc">Country (2 letters)</label><input id="cc" value="XX" maxlength="2"></div>
+        <div><label for="reg">Region</label><input id="reg" value="ON" maxlength="2"><div class="hint">Canada: province code (ON, QC, BC...)</div></div>
+        <div><label for="pc">Postal code</label><input id="pc" value="N9B 3P4"></div>
+        <div><label for="cc">Country (2 letters)</label><input id="cc" value="CA" maxlength="2"></div>
       </div>
       <label for="photo">Photo (JPEG or PNG, up to 2 MB)</label>
       <div class="vwrap"><div style="flex:1;min-width:240px"><input id="photo" type="file" accept="image/jpeg,image/png">
-        <button id="samplePhoto" class="sec">Use a sample photo</button></div><img id="photoPrev" alt="" style="display:none"></div>
+        <div id="photoMsg" class="msg"></div>
+        <button id="samplePhoto" class="sec">Use a drawn sample (demo only)</button></div><img id="photoPrev" alt="" style="display:none"></div>
       <button id="issueBtn">Issue document</button>
       <div id="issueMsg" class="msg"></div>
       <div id="issueOut"></div>
@@ -378,15 +380,29 @@
 <!-- ============ HOLDER ============ -->
 <section id="tab-holder">
   <div class="card">
-    <h2>Activate a holder account</h2>
-    <p class="hint">The officer gives the holder a one-time activation code when issuing. Choose a username and password to claim it.</p>
+    <h2>Holder: log in or activate</h2>
+    <p class="hint">Type your username first. If you already have an account you will be asked for your password. If not,
+      you activate with the secret key your officer gave you (it stays valid for life, keep it safe), then confirm with a code
+      sent to the phone number on your document.</p>
     <div class="grid">
-      <div><label for="ac">Activation code</label><input id="ac"></div>
-      <div><label for="hu">Choose a username</label><input id="hu" autocomplete="username"></div>
-      <div><label for="hp">Choose a password</label><input id="hp" type="password" autocomplete="new-password"></div>
+      <div><label for="hu">Username</label><input id="hu" autocomplete="username"></div>
+      <div id="acWrap"><label for="ac">Secret key (activation code)</label><input id="ac" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div><label for="hp" id="hpLabel">Choose a password</label><input id="hp" type="password" autocomplete="new-password"></div>
+      <div id="hotpWrap" style="display:none"><label for="hotp">Code sent to your phone</label><input id="hotp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
     </div>
+    <div id="actHint" class="msg"></div>
     <button id="activateBtn">Activate and log in</button>
     <div id="activateMsg" class="msg"></div>
+  </div>
+  <div class="card" id="docLoginCard">
+    <h2>Holder: log in with your document</h2>
+    <p class="hint">Use the number printed on your document, your secret key and a code sent to your phone.</p>
+    <div class="grid">
+      <div><label for="dn">Document number</label><input id="dn" autocomplete="off" placeholder="e.g. D1234-56789-01234"></div>
+      <div><label for="dsk">Secret key</label><input id="dsk" type="password" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+    </div>
+    <button id="docLoginBtn" class="sec">Send me a phone code</button>
+    <div id="docLoginMsg" class="msg"></div>
   </div>
   <div class="gate" id="gate-holder">Log in as a <b>holder</b> to see your documents.</div>
   <div class="card" id="body-holder" style="display:none">

@@ -40,6 +40,8 @@ VERDICT = {
     "UNKNOWN_ISSUER": ("bad", "Unknown issuer", "This was not signed by a trusted issuing key."),
     "TIMESTAMP_INVALID": ("bad", "Time stamp problem", "The independent time stamp could not be confirmed."),
     "PHOTO_MISMATCH": ("bad", "Photo was changed", "The photo does not match what was signed."),
+    "PDF_ALTERED": ("bad", "This PDF was altered: do not trust it",
+                    "The file was changed after it was issued. The authentic signed record is shown below; compare it with the PDF."),
     "MALFORMED": ("bad", "Could not read this", "This is not a document we can check."),
 }
 CSS = """
@@ -108,8 +110,10 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
         num = next((d[k] for k in NUMBER_KEYS if k in d), "")
         photo = d.get("photo") or ""
         img = f'<img alt="Photo on the document" src="{_e(photo)}">' if photo.startswith("data:image/") else ""
-        rows = [("Date of birth", _date(d.get("date_of_birth"))), ("Valid until", _date(d.get("expiry_date"))),
-                ("Issued by", _e((v.get("issuance") or {}).get("issuer")))]
+        rows = []
+        if d.get("date_of_birth"):
+            rows.append(("Date of birth", _date(d.get("date_of_birth"))))
+        rows += [("Valid until", _date(d.get("expiry_date"))), ("Issued by", _e((v.get("issuance") or {}).get("issuer")))]
         for k, label in (("nationality", "Nationality"), ("place_of_birth", "Place of birth"), ("sex", "Sex"),
                          ("region", "Region")):
             if d.get(k):
@@ -121,6 +125,17 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
                    f'</div><div class=nm>{_e(d.get("given_names"))} {_e(d.get("family_name"))}</div>'
                    f'<div class=num>{_e(num)}</div></div></div><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
+    if v.get("disclosure") == "basic" and d:
+        out.append("<div class=card><h2>Private details hidden</h2><p>Date of birth, address and other private details are "
+                   "shown only to an officer, and only after the holder agrees with a one-time code.</p></div>")
+    bad = [i for i in (v.get("integrity") or []) if i.get("status") == "changed"]
+    if bad:
+        items = []
+        for i in bad:
+            sub_ = "".join(f"<li>{_e(c.get('field') or 'Page text')}: signed <b>{_e(c.get('signed') or '(nothing)')}</b>, "
+                           f"page shows <b>{_e(c.get('page_shows') or '(removed)')}</b></li>" for c in (i.get("changes") or []))
+            items.append(f"<li><b>{_e(i.get('title'))}</b>: {_e(i.get('detail'))}" + (f"<ul>{sub_}</ul>" if sub_ else "") + "</li>")
+        out.append("<div class=card><h2>What was changed</h2><ul>" + "".join(items) + "</ul></div>")
     if v.get("warnings"):
         out.append("<div class=card><h2>Notes</h2><ul>" + "".join(
             f"<li>{_e(w.get('message') or w.get('code'))}</li>" for w in v["warnings"]) + "</ul></div>")

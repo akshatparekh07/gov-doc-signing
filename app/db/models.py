@@ -78,6 +78,21 @@ class OtpChallenge(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=now)
 
 
+class ConsentChallenge(Base):
+    """A police/officer request to see the full details of a document. A code goes to the holder's own phone;
+    the officer sees the details only after the holder reads the code out. Only a keyed hash is stored."""
+    __tablename__ = "consent_challenges"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    doc_id: Mapped[str] = mapped_column(String(36), index=True)
+    officer_id: Mapped[str] = mapped_column(String(36), index=True)
+    holder_id: Mapped[str] = mapped_column(String(36))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime, default=now)
+
+
 class UserKey(Base):
     """A user's personal PUBLIC key. The service never stores a user's private key."""
     __tablename__ = "user_keys"
@@ -99,6 +114,8 @@ class ActivationCode(Base):
     code_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The code stays valid for life as the holder's secret key, until an officer replaces it (revoked)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class RefreshToken(Base):

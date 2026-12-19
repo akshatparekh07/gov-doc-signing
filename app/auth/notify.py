@@ -65,6 +65,32 @@ class Notifier:
             log.error("OTP delivery failed: %s", type(e).__name__)
             raise ServiceUnavailable("Could not send the login codes. Try again shortly.", "OTP_SEND_FAILED") from e
 
+    def send_phone_code(self, phone: str, code: str, ttl_s: int, telegram_chat_id: str | None = None,
+                        purpose: str = "consent") -> None:
+        """One code to a holder's phone (consent to show their details to an officer)."""
+        life = f"{ttl_s // 60} minutes" if ttl_s >= 120 else f"{ttl_s} seconds"
+        if purpose == "consent":
+            msg = (f"Gov-Doc: an officer asks to see your full document details. Code: {code}. Valid {life}. "
+                   "Only read it out if you are happy to show them. Never share it otherwise.")
+        else:
+            msg = f"Gov-Doc {purpose} code: {code}. Valid {life}. Never share it with anyone."
+        if self.s.otp_console_mode:
+            log.warning("CONSENT CODE (console mode, DEV ONLY) phone=%s code=%s", phone, code)
+            return
+        try:
+            if self.telegram_ready and telegram_chat_id:
+                self._telegram(telegram_chat_id, msg)
+            elif self.sms_ready:
+                self._sms(phone, msg)
+            else:
+                raise ServiceUnavailable("SMS delivery is not configured", "OTP_NOT_CONFIGURED")
+        except ServiceUnavailable:
+            raise
+        except Exception as e:
+            log.error("consent code delivery failed: %s", type(e).__name__)
+            raise ServiceUnavailable("Could not send the code to the holder. Try again shortly.",
+                                     "OTP_SEND_FAILED") from e
+
     def _email(self, to: str, subject: str, body: str) -> None:
         m = EmailMessage()
         m["From"], m["To"], m["Subject"] = self.s.smtp_from, to, subject

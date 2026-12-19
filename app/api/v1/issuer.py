@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from app.api.deps import get_ctx, limiter, officer_only
 from app.core.errors import Unprocessable
 from app.schemas.payload import DOC_TYPES
-from app.services.photo import MAX_PHOTO_BYTES
+from app.services.photo import MAX_PHOTO_BYTES, PhotoError, check_photo
 
 router = APIRouter(prefix="/api/v1/issuer", tags=["issuer"])
 
@@ -70,6 +70,18 @@ def my_issued_documents(limit: int = 25, officer=Depends(officer_only), ctx=Depe
                                "expires_at": d.exp.strftime("%Y-%m-%dT%H:%M:%SZ")} for d in rows]}
 
 
+@router.post("/photo-check")
+@limiter.limit("60/minute")
+async def photo_check(request: Request, photo: UploadFile = File(...), officer=Depends(officer_only)):
+    """Instant feedback while choosing a photo: is it usable as an identity photo, and if not, why not."""
+    raw = await photo.read(MAX_PHOTO_BYTES + 1)
+    try:
+        rep = await run_in_threadpool(check_photo, raw)
+    except PhotoError as e:
+        return {"ok": False, "problems": e.problems}
+    return {"ok": rep.ok, "problems": rep.problems, "face": rep.face}
+
+
 @router.get("/document-types")
 def document_types(officer=Depends(officer_only)):
     return {"types": [{"doc_type": c, "title": sp.title, "input_schema": sp.input_model.model_json_schema()}
@@ -92,3 +104,33 @@ def reissue_activation_code(request: Request, doc_id: str, officer=Depends(offic
     """New one-time activation code for a holder who lost or never used theirs. Shown once."""
     return ctx.issuance.reissue_activation_code(officer, doc_id, request.state.request_id)
 
+
+
+class ConsentRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    doc_id: str
+
+
+class ConsentConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: str
+    code: str
+
+
+@router.post("/consent/request")
+@limiter.limit("20/minute")
+async def consent_request(request: Request, body: ConsentRequestIn, officer=Depends(officer_only),
+                          ctx=Depends(get_ctx)):
+    """Send a one-time code to the holder's phone. The holder reads it to the officer to allow a full view."""
+    ip = request.client.host if request.client else None
+    return await run_in_threadpool(ctx.consent.request, officer, body.doc_id, request.state.request_id, ip)
+
+
+@router.post("/consent/confirm")
+@limiter.limit("20/minute")
+async def consent_confirm(request: Request, body: ConsentConfirmIn, officer=Depends(officer_only),
+                          ctx=Depends(get_ctx)):
+    """Check the code the holder read out; on success return the full, freshly verified document once."""
+    ip = request.client.host if request.client else None
+    return await run_in_threadpool(ctx.consent.confirm, officer, body.challenge_id, body.code.strip(),
+                                   request.state.request_id, ip)

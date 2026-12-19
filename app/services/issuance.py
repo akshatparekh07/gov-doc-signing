@@ -65,6 +65,9 @@ def _iso(t: dt.datetime) -> str:
     return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+LIFETIME = dt.timedelta(days=36500)  # activation codes do not expire; one holder, one secret key for life
+
+
 class IssuanceService:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -113,12 +116,25 @@ class IssuanceService:
         issue_date = data.issue_date or today
         expiry = data.expiry_date or add_years(issue_date, spec.default_years)
         try:
-            photo, photo_hash = normalise_photo(photo_raw)
+            photo, photo_hash = normalise_photo(photo_raw, ctx.settings.photo_checks)
         except PhotoError as e:
             raise Unprocessable(str(e), "INVALID_PHOTO") from e
+        holder_phone = None
+        if getattr(data, "holder_phone", None):
+            from app.auth.service import clean_phone
+            holder_phone = clean_phone(data.holder_phone)
+        if ctx.settings.disclosure_mode == "consent":
+            has_phone = holder_phone is not None
+            if data.holder_id and not has_phone:
+                with ctx.session() as s0:
+                    h0 = s0.get(User, data.holder_id)
+                    has_phone = bool(h0 and h0.phone)
+            if not has_phone:
+                raise Unprocessable("holder_phone is required: the holder's consent code is sent to this number "
+                                    "when someone asks for the full details", "HOLDER_PHONE_REQUIRED")
         licence_number = new_document_number(spec.prefix)
         try:
-            fields = data.model_dump(exclude={"holder_id", "issue_date", "expiry_date"})
+            fields = data.model_dump(exclude={"holder_id", "holder_phone", "issue_date", "expiry_date"})
             subject = spec.subject_model(**{spec.number_field: licence_number, **fields,
                                             "issue_date": issue_date, "expiry_date": expiry})
         except ValidationError as e:
@@ -166,15 +182,17 @@ class IssuanceService:
                 h = s.get(User, holder_id)
                 if h is None or h.role != "holder" or not h.active:
                     raise NotFound("holder not found")
+                if holder_phone:
+                    h.phone = holder_phone
             else:
-                h = User(role="holder", active=True)
+                h = User(role="holder", active=True, phone=holder_phone)
                 s.add(h)
                 s.flush()
                 holder_id = h.id
-                code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(3))
+                code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(4))
                 s.add(ActivationCode(
                     holder_id=holder_id, code_hash=hashlib.sha256(code.encode()).hexdigest(),
-                    expires_at=ctx.now() + dt.timedelta(seconds=ctx.settings.activation_ttl_s)))
+                    expires_at=ctx.now() + LIFETIME))
             pdf_name, photo_name = f"{doc_id}.pdf.enc", f"{doc_id}.photo.enc"
             ctx.vault.put(pdf_name, pdf)
             ctx.vault.put(photo_name, photo)
@@ -248,8 +266,9 @@ class IssuanceService:
             for old in s.execute(select(ActivationCode).where(ActivationCode.holder_id == h.id,
                                                               ActivationCode.used.is_(False))).scalars():
                 old.used = True
-            code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(3))
-            exp = ctx.now() + dt.timedelta(seconds=ctx.settings.activation_ttl_s)
+                old.revoked = True
+            code = "-".join("".join(secrets.choice(CROCKFORD) for _ in range(4)) for _ in range(4))
+            exp = ctx.now() + LIFETIME
             s.add(ActivationCode(holder_id=h.id, code_hash=hashlib.sha256(code.encode()).hexdigest(),
                                  expires_at=exp))
             s.commit()

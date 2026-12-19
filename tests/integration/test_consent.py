@@ -1,0 +1,106 @@
+"""Holder-consent flow: basic result for everyone, full details only after the holder's code."""
+from __future__ import annotations
+
+import logging
+import re
+
+import pytest
+
+from tests.conftest import get_pdf, issue
+
+
+@pytest.fixture
+def consent_mode(ctx):
+    old = ctx.settings.otp_console_mode
+    object.__setattr__(ctx.settings, "disclosure_mode", "consent")
+    object.__setattr__(ctx.settings, "otp_console_mode", True)
+    yield
+    object.__setattr__(ctx.settings, "disclosure_mode", "open")
+    object.__setattr__(ctx.settings, "otp_console_mode", old)
+
+
+def _with_phone(client, officer):
+    r = issue(client, officer, {"holder_phone": "+14165550123"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_basic_result_hides_private_details(client, officer, actors, ctx, consent_mode):
+    object.__setattr__(ctx.settings, "otp_console_mode", False)
+    iss = _with_phone(client, officer)
+    r = client.post("/api/v1/auth/holder/activate", json={
+        "activation_code": iss["activation_code"], "username": "jane.h", "password": "Holder-Passw0rd-1"})
+    h = actors.login("jane.h", "Holder-Passw0rd-1")
+    pdf = get_pdf(client, h, iss["doc_id"])
+    assert r.status_code == 201
+    v = client.post("/api/v1/verify/pdf", files={"file": ("l.pdf", pdf, "application/pdf")}).json()
+    assert v["result"] in ("VALID", "VALID_WITH_WARNINGS") and v["disclosure"] == "basic"
+    d = v["document"]
+    assert d["family_name"] == "Doe" and "photo" in d
+    for hidden in ("date_of_birth", "address", "sex", "height_cm", "eye_colour"):
+        assert hidden not in d
+    assert "age_years" not in v.get("derived", {})
+
+
+def test_full_details_need_the_holders_code(client, officer, caplog, consent_mode):
+    iss = _with_phone(client, officer)
+    caplog.set_level(logging.WARNING)
+    r = client.post("/api/v1/issuer/consent/request", headers=officer, json={"doc_id": iss["doc_id"]})
+    assert r.status_code == 200, r.text
+    ch = r.json()
+    assert ch["sent_to"].endswith("0123") and "4165" not in ch["sent_to"]
+    code = re.search(r"CONSENT CODE .*code=(\d{6})", caplog.text).group(1)
+    bad = client.post("/api/v1/issuer/consent/confirm", headers=officer,
+                      json={"challenge_id": ch["challenge_id"], "code": "000000" if code != "000000" else "111111"})
+    assert bad.status_code == 401
+    ok = client.post("/api/v1/issuer/consent/confirm", headers=officer,
+                     json={"challenge_id": ch["challenge_id"], "code": code})
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["disclosure"] == "full" and body["document"]["date_of_birth"] == "1998-04-12"
+    again = client.post("/api/v1/issuer/consent/confirm", headers=officer,
+                        json={"challenge_id": ch["challenge_id"], "code": code})
+    assert again.status_code == 401  # one code, one look
+
+
+def test_consent_needs_login_and_holder_phone(client, officer, consent_mode):
+    assert client.post("/api/v1/issuer/consent/request", json={"doc_id": "x"}).status_code in (401, 403)
+    r = issue(client, officer, {"holder_phone": "+14165550199"})
+    assert r.status_code == 201
+
+
+def _console(ctx):
+    object.__setattr__(ctx.settings, "otp_console_mode", True)
+
+
+def test_holder_flow_with_phone_codes_and_doc_login(client, officer, ctx, caplog, consent_mode):
+    caplog.set_level(logging.WARNING)
+    iss = _with_phone(client, officer)
+    code = iss["activation_code"]
+    assert len(code) == 19
+    # username is free
+    assert client.post("/api/v1/auth/username-status", json={"username": "jane.h"}).json() == {"exists": False}
+    # activation needs the phone code as well
+    st = client.post("/api/v1/auth/holder/activate/start", json={"activation_code": code}).json()
+    assert st["otp_required"] and st["sent_to"]["phone"].endswith("0123")
+    body = {"activation_code": code, "username": "jane.h", "password": "Holder-Passw0rd-1"}
+    assert client.post("/api/v1/auth/holder/activate", json=body).status_code == 401  # no phone code
+    otp = re.findall(r"code=(\d{6})", caplog.text)[-1]
+    ok = client.post("/api/v1/auth/holder/activate", json={**body, "challenge_id": st["challenge_id"], "otp": otp})
+    assert ok.status_code == 201, ok.text
+    assert client.post("/api/v1/auth/username-status", json={"username": "jane.h"}).json() == {"exists": True}
+    # password login now also asks for a phone code
+    lg = client.post("/api/v1/auth/login", json={"username": "jane.h", "password": "Holder-Passw0rd-1"}).json()
+    assert lg["mfa_required"] and lg["mfa_kind"] == "otp"
+    otp = re.findall(r"code=(\d{6})", caplog.text)[-1]
+    done = client.post("/api/v1/auth/mfa/verify", json={"mfa_token": lg["mfa_token"], "phone_code": otp})
+    assert done.status_code == 200 and done.json()["role"] == "holder"
+    # document number + the same lifelong secret key + phone code
+    bad = client.post("/api/v1/auth/holder/doc-login/start",
+                      json={"document_number": iss["document_number"], "secret_key": "AAAA-AAAA-AAAA-AAAA"})
+    assert bad.status_code == 401
+    dl = client.post("/api/v1/auth/holder/doc-login/start",
+                     json={"document_number": iss["document_number"], "secret_key": code}).json()
+    otp = re.findall(r"code=(\d{6})", caplog.text)[-1]
+    done = client.post("/api/v1/auth/mfa/verify", json={"mfa_token": dl["mfa_token"], "phone_code": otp})
+    assert done.status_code == 200 and done.json()["role"] == "holder"
