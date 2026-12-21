@@ -37,19 +37,26 @@ def test_qr_is_a_short_link_and_opens_a_verified_page(client, officer, actors):
     assert pdf.status_code == 200 and pdf.content[:5] == b"%PDF-" and "inline" in pdf.headers["content-disposition"]
 
 
-def test_consent_mode_hides_the_full_pdf_from_the_public_link(client, officer, actors, ctx):
-    """In consent mode the QR page shows the basic verdict but never hands out the full PII PDF."""
+def test_consent_mode_shows_roadside_fields_but_not_the_full_pdf(client, officer, actors, ctx):
+    """A roadside scan in consent mode must still show who the licence belongs to and that it is valid
+    (name, photo, number, classes, expiry, verdict) while never handing over the full PII PDF."""
     b, hdr = _holder(client, actors, officer)
     path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
     object.__setattr__(ctx.settings, "disclosure_mode", "consent")
     try:
-        page = client.get(path)
-        assert page.status_code == 200
-        assert "Genuine and unchanged" in page.text and "Doe" in page.text  # basic verdict still works
-        assert "/pdf" not in page.text                                       # no full-PDF button
+        page = client.get(path).text
+        # what a roadside check needs is shown:
+        assert "Genuine and unchanged" in page                 # the verdict
+        assert "Jane Marie" in page and "Doe" in page          # who it belongs to
+        assert b["licence_number"] in page                     # the document number
+        assert "src=\"data:image/" in page                     # the signed photo, to compare against the holder
+        assert "Valid until" in page and "Classes" in page     # validity + licence classes
+        # the full private details are NOT: redacted on the page, and the full PDF is refused
+        assert "1998-04-12" not in page and "123 Example" not in page
+        assert "Private details hidden" in page
+        assert "/pdf" not in page                              # no full-PDF button
         pdf = client.get(path + "/pdf")
-        assert pdf.status_code == 403                                        # full file not served without consent
-        assert pdf.content[:5] != b"%PDF-"
+        assert pdf.status_code == 403 and pdf.content[:5] != b"%PDF-"
     finally:
         object.__setattr__(ctx.settings, "disclosure_mode", "open")
     # back in open mode the signed PDF is served as before
