@@ -29,17 +29,11 @@ L = {
     "surname": ("SURNAME", "NOM"), "given": ("GIVEN NAMES", "PRÉNOMS"),
     "dob": ("DATE OF BIRTH", "DATE DE NAISSANCE"), "sex": ("SEX", "SEXE"), "height": ("HEIGHT", "TAILLE"),
     "eyes": ("EYES", "YEUX"), "class": ("CLASS", "CATÉGORIE"), "licence": ("LICENCE NO.", "N° DE PERMIS"),
-    "passport": ("PASSPORT NO.", "N° DE PASSEPORT"), "idno": ("ID NO.", "N° D'IDENTITÉ"),
-    "card": ("CARD NO.", "N° DE CARTE"), "issued": ("ISSUED", "DÉLIVRÉ LE"), "expires": ("EXPIRES", "EXPIRE LE"),
+    "issued": ("ISSUED", "DÉLIVRÉ LE"), "expires": ("EXPIRES", "EXPIRE LE"),
     "address": ("ADDRESS", "ADRESSE"), "conditions": ("CONDITIONS", "CONDITIONS"),
-    "nationality": ("NATIONALITY", "NATIONALITÉ"), "pob": ("PLACE OF BIRTH", "LIEU DE NAISSANCE"),
-    "region": ("PROVINCE / TERRITORY", "PROVINCE / TERRITOIRE"),
 }
 TITLES = {
     "DRIVERS_LICENCE": ("DRIVER'S LICENCE", "PERMIS DE CONDUIRE"),
-    "PASSPORT": ("PASSPORT", "PASSEPORT"),
-    "NATIONAL_ID": ("NATIONAL ID CARD", "CARTE D'IDENTITÉ NATIONALE"),
-    "HEALTH_CARD": ("HEALTH CARD", "CARTE-SANTÉ"),
 }
 EYE_FR = {"BLK": "BLK", "BLU": "BLU", "BRN": "BRN", "GRY": "GRY", "GRN": "GRN", "HAZ": "HAZ", "MAR": "MAR",
           "PNK": "PNK", "DIC": "DIC", "UNK": "UNK"}
@@ -52,32 +46,21 @@ def _t(s: object) -> str:
 
 def _fields(p: dict) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str], list[tuple[str, str]]]:
     """(grid items, address lines, strip items) as (label key, value)."""
-    t, s = p["doc_type"], p["subject"]
+    s = p["subject"]
     names = [("surname", s["family_name"]), ("given", s["given_names"]), ("dob", s["date_of_birth"])]
     dates = [("issued", s["issue_date"]), ("expires", s["expiry_date"])]
     a = s.get("address")
     addr = ([a["street"][:60], f"{a['city']}, {a['region']}  {a['postal_code']}  {a['country']}"[:60]]
             if a else [])
     strip: list[tuple[str, str]] = []
-    if t == "PASSPORT":
-        grid = [*names, ("passport", s["passport_number"]), ("nationality", s["nationality"]),
-                ("pob", s["place_of_birth"]), *dates]
-        strip = [("sex", s["sex"])]
-    elif t == "NATIONAL_ID":
-        grid = [*names, ("idno", s["id_number"]), *dates]
-        if s.get("sex"):
-            strip.append(("sex", s["sex"]))
-    elif t == "HEALTH_CARD":
-        grid = [*names, ("card", s["card_number"]), ("region", s["region"]), *dates]
-    else:
-        grid = [*names, ("sex", s.get("sex") or "-"), ("licence", s["licence_number"]),
-                ("class", ", ".join(s["licence_classes"])), *dates]
-        if s.get("height_cm"):
-            strip.append(("height", f"{s['height_cm']} cm"))
-        if s.get("eye_colour"):
-            strip.append(("eyes", s["eye_colour"]))
-        if s.get("conditions"):
-            strip.append(("conditions", ", ".join(s["conditions"]).replace("_", " ")[:30]))
+    grid = [*names, ("sex", s.get("sex") or "-"), ("licence", s["licence_number"]),
+            ("class", ", ".join(s["licence_classes"])), *dates]
+    if s.get("height_cm"):
+        strip.append(("height", f"{s['height_cm']} cm"))
+    if s.get("eye_colour"):
+        strip.append(("eyes", s["eye_colour"]))
+    if s.get("conditions"):
+        strip.append(("conditions", ", ".join(s["conditions"]).replace("_", " ")[:30]))
     return grid[:8], addr, strip
 
 
@@ -241,7 +224,7 @@ def _draw(rc, payload: dict, photo_jpeg: bytes, qr_png: bytes) -> None:
         rc.setFont("Helvetica-Bold", 9)
         rc.drawString(cx + 0.6 * cm, sy - 0.45 * cm, addr[0])
         rc.drawString(cx + 0.6 * cm, sy - 0.9 * cm, addr[1])
-    sx_by_key = {"height": 7.6, "eyes": 10.0, "sex": 7.6, "conditions": 11.8}
+    sx_by_key = {"height": 7.6, "eyes": 10.0, "conditions": 11.8}
     for key, val in strip:
         sx = cx + sx_by_key[key] * cm
         en, fr = L[key]

@@ -22,9 +22,8 @@ const CHECKS = {
   photo: 'Photo matches the signature', revocation: 'Not revoked', pdf_signature: 'PDF file is signed and unchanged',
 };
 const STATE = { pass: 'Pass', fail: 'Fail', warn: 'Warning', skipped: 'Skipped', not_run: 'Not run' };
-const NUM = ['licence_number', 'passport_number', 'id_number', 'card_number'];
 const LABELS = { given_names: 'Given names', family_name: 'Family name', date_of_birth: 'Date of birth', expiry_date: 'Expires', issue_date: 'Issued',
-  nationality: 'Nationality', place_of_birth: 'Place of birth', sex: 'Sex', region: 'Region', licence_classes: 'Classes', eye_colour: 'Eye colour',
+  sex: 'Sex', licence_classes: 'Classes', eye_colour: 'Eye colour',
   height_cm: 'Height (cm)', conditions: 'Conditions' };
 
 export function renderResult(r, { onAgain } = {}) {
@@ -40,11 +39,11 @@ export function renderResult(r, { onAgain } = {}) {
   out.append(h('div', { class: 'verdict ' + kind, role: 'status' }, icon(ic), h('div', {}, h('h2', {}, title),
     h('p', {}, b.result === 'MALFORMED' && b.message ? b.message.replace(/^unreadable QR content:.*$/, text) : text))));
   if (d) {
-    const num = NUM.map(k => d[k]).find(Boolean) || '';
+    const num = d.licence_number || '';
     const dl = h('dl', { class: 'dl' });
     const add = (k, v) => { if (v != null && v !== '') dl.append(h('dt', {}, k), h('dd', {}, Array.isArray(v) ? v.join(', ') : String(v))); };
     add('Date of birth', fmtDate(d.date_of_birth)); add('Valid until', fmtDate(d.expiry_date)); add('Issued by', b.issuance && b.issuance.issuer);
-    for (const k of ['nationality', 'place_of_birth', 'sex', 'region', 'licence_classes']) add(LABELS[k], d[k]);
+    for (const k of ['sex', 'licence_classes']) add(LABELS[k], d[k]);
     out.append(h('div', { class: 'card docview' }, h('div', { class: 'head' },
       d.photo && d.photo.startsWith('data:image/') ? h('img', { src: d.photo, alt: 'Photo on the document' }) : null,
       h('div', {}, h('div', { class: 'kind' }, (DOC[d.doc_type] || {}).name || 'Document'), h('div', { class: 'nm' }, `${d.given_names || ''} ${d.family_name || ''}`.trim()), h('div', { class: 'num' }, num))), dl));
@@ -102,7 +101,7 @@ export function viewHome(root, { autoScan = false } = {}) {
 
   intro.append(
     h('section', { class: 'hero' }, h('h1', {}, 'Check a document in seconds'),
-      h('p', {}, 'Scan the QR code on a driver\u2019s licence, passport, ID or health card to see if it is genuine, unchanged and still valid.'),
+      h('p', {}, 'Scan the QR code on a driver\u2019s licence to see if it is genuine, unchanged and still valid.'),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'btn big', id: 'scanBtn', onclick: scan }, icon('scan'), 'Scan a QR code'),
         h('label', { class: 'btn big sec', for: 'vfile', tabindex: '0', role: 'button', onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } } }, icon('upload'), 'Upload a file'))),

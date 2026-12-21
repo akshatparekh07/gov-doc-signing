@@ -51,7 +51,7 @@ async def issue_licence(request: Request, data: str = Form(..., description="Lic
 @router.post("/documents", status_code=201)
 async def issue_document(request: Request, doc_type: str = Form(...), data: str = Form(...),
                          photo: UploadFile = File(...), officer=Depends(officer_only), ctx=Depends(get_ctx)):
-    """Issue any supported document: DRIVERS_LICENCE, PASSPORT, NATIONAL_ID or HEALTH_CARD.
+    """Issue a document. DRIVERS_LICENCE is the only supported `doc_type`.
     Send `holder_id` inside `data` to attach it to a holder who already has an account."""
     return await _issue(request, doc_type, data, photo, officer, ctx)
 

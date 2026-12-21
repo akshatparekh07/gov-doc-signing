@@ -57,7 +57,7 @@ docker compose up --build           # app + PostgreSQL; run `alembic upgrade hea
 | POST | `/auth/login`, `/auth/mfa/verify`, `/auth/refresh`, `/auth/logout`, `/auth/holder/activate` | various |
 | POST | `/issuer/licences` (multipart: `data` JSON + `photo`) | officer |
 | POST | `/issuer/documents` (multipart: `doc_type` + `data` JSON + `photo`; put `holder_id` in `data` to attach to an existing holder) | officer |
-| GET | `/issuer/document-types` (DRIVERS_LICENCE, PASSPORT, NATIONAL_ID, HEALTH_CARD) | officer |
+| GET | `/issuer/document-types` (only DRIVERS_LICENCE) | officer |
 | GET | `/issuer/licences/{doc_id}` | officer |
 | POST | `/issuer/licences/{doc_id}/revoke` `{"reason": "LOST\|STOLEN\|SUSPENDED\|DATA_ERROR\|SUPERSEDED"}` | officer |
 | GET | `/holder/documents`, `/holder/documents/{doc_id}/pdf` | holder |
