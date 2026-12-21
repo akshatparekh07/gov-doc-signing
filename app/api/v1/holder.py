@@ -15,9 +15,6 @@ def _iso(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-_NUMBER_KEYS = ("licence_number", "passport_number", "id_number", "card_number")
-
-
 def _card_summary(ctx, vault_pdf: str) -> dict:
     """Name and document number for the wallet card, read from the holder's own signed PDF (never stored)."""
     from app.crypto.jws import parse_jws
@@ -26,7 +23,7 @@ def _card_summary(ctx, vault_pdf: str) -> dict:
         subj = parse_jws(extract_credential(ctx.vault.get(vault_pdf)).jws).payload.get("subject") or {}
     except Exception:  # noqa: BLE001  a damaged file must not break the whole list
         return {"holder_name": None, "document_number": None}
-    num = next((str(subj[k]) for k in _NUMBER_KEYS if subj.get(k)), "")
+    num = str(subj.get("licence_number") or "")
     return {"holder_name": f"{subj.get('given_names', '')} {subj.get('family_name', '')}".strip() or None,
             "document_number": num or None}
 

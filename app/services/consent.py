@@ -21,8 +21,8 @@ MAX_REQUESTS_PER_HOUR = 4  # per document: stops an officer from pestering a hol
 # Set only while an officer's confirmed request is being answered; the verifier then returns everything.
 FULL_DISCLOSURE: ContextVar[bool] = ContextVar("full_disclosure", default=False)
 
-BASIC_KEYS = {"doc_id", "doc_type", "licence_number", "passport_number", "id_number", "card_number", "family_name",
-              "given_names", "licence_classes", "issue_date", "expiry_date", "photo"}
+BASIC_KEYS = {"doc_id", "doc_type", "licence_number", "family_name", "given_names",
+              "licence_classes", "issue_date", "expiry_date", "photo"}
 
 
 def mask_phone(phone: str) -> str:

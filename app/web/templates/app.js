@@ -48,7 +48,7 @@ function kv(obj){ // two-column table from an object (nested objects flattened)
 function fmtDate(v){ if(!v) return '-'; const d=new Date(v); if(isNaN(d)) return String(v);
   return d.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}); }
 function emptyState(title,text){ return h('div',{class:'empty'},h('div',{class:'emptyic','aria-hidden':'true'}),h('b',{},title),h('div',{},text)); }
-const NICE={doc_id:'Document id',doc_type:'Type',licence_number:'Document number',passport_number:'Passport number',id_number:'ID number',card_number:'Card number',
+const NICE={doc_id:'Document id',doc_type:'Type',licence_number:'Document number',
   family_name:'Family name',given_names:'Given names',date_of_birth:'Date of birth',licence_classes:'Classes',issue_date:'Issued',expiry_date:'Expires',
   height_cm:'Height (cm)',eye_colour:'Eye colour',kid:'Key id',signed_at:'Signed',timestamp_authority:'Timestamp authority',timestamped_at:'Timestamped',
   age_over_18:'Over 18',holder_id:'Holder id',status:'Status',qr_version:'QR version',vault_pdf:'Stored file',issued_by:'Issued by',age_over_19:'Over 19',age_over_21:'Over 21',age_years:'Age'};
@@ -134,7 +134,7 @@ const QUICK={
     ['A','Create an account','New admin or officer','admin','Create an admin or officer account'],['R','Signing key','Rotate the issuing key','admin','Rotate the issuing signing key'],
     ['T','Audit trail','Search the log','admin','Audit trail'],['K','My keys','Password and keys','keys',null]]},
   officer:{t:'Officer',d:'',acts:[
-    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','My keys','Password and keys','keys',null]]},
+    ['I','Issue a licence','New signed licence','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','My keys','Password and keys','keys',null]]},
   holder:{t:'My documents',d:'',acts:[
     ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','My keys','Password and keys','keys',null]]}};
 function goTo(tab,heading){ showTab(tab);
@@ -425,13 +425,10 @@ $('rgBtn').onclick=async()=>{
 ['BLK','BLU','BRN','GRY','GRN','HAZ','MAR','PNK','DIC','UNK'].forEach(e=>$('eye').append(h('option',{},e)));
 ['CORRECTIVE_LENSES','HEARING_AID','AUTOMATIC_ONLY','DAYLIGHT_ONLY','PROSTHETIC','NONE_SPECIFIED']
   .forEach(c=>$('conds').append(h('label',{},h('input',{type:'checkbox',value:c}),c.replace(/_/g,' ').toLowerCase())));
-const DOC_NAMES={DRIVERS_LICENCE:"Driver's licence",PASSPORT:'Passport',NATIONAL_ID:'National ID card',HEALTH_CARD:'Health card'};
-function syncDocFields(){ const t=$('dtype').value;
-  document.querySelectorAll('#body-officer [data-for]').forEach(el=>{ el.style.display=el.dataset.for.split(' ').includes(t)?'':'none'; }); }
-$('dtype').onchange=syncDocFields; syncDocFields();
+const DOC_NAMES={DRIVERS_LICENCE:"Driver's licence"};
 let lastHolderId=null;
 let camStream=null, camTimer=null, camBusy=false;
-function useHolder(id){ $('hid').value=id||''; showTab('officer'); $('dtype').focus(); $('hid').scrollIntoView({behavior:'smooth',block:'center'}); toast('Holder id filled in. Choose the document type and issue.','ok'); }
+function useHolder(id){ $('hid').value=id||''; showTab('officer'); $('fn').focus(); $('hid').scrollIntoView({behavior:'smooth',block:'center'}); toast('Holder id filled in. Fill in the licence details and issue.','ok'); }
 let samplePhotoBlob=null;
 function previewPhoto(blob){ const fr=new FileReader(); fr.onload=()=>{ const img=$('photoPrev'); img.src=fr.result; img.style.display=''; }; fr.readAsDataURL(blob); }
 async function checkPhoto(blob){
@@ -464,22 +461,16 @@ $('lkpick').onchange=()=>{ if($('lkpick').value) $('lk').value=$('lkpick').value
 $('issueBtn').onclick = async()=>{
   hideMsg('issueMsg'); clear($('issueOut'));
   const f=samplePhotoBlob||$('photo').files[0]; if(!f){ setMsg('issueMsg','err','Choose a photo or click "Use a sample photo".'); return; }
-  const t=$('dtype').value;
-  const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
-  const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
-  if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
-    if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
-    data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
-    const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds; }
-  if(t==='NATIONAL_ID') data.address=addr();
-  if(t==='PASSPORT'){ data.nationality=$('nat').value.trim().toUpperCase(); data.place_of_birth=$('pob').value.trim(); }
-  if(t==='HEALTH_CARD') data.region=$('hreg').value.trim();
-  if(t==='PASSPORT' && !$('sex').value){ setMsg('issueMsg','err','A passport needs the sex field (F, M or X).'); $('issueBtn').disabled=false; return; }
-  if($('sex').value && t!=='HEALTH_CARD') data.sex=$('sex').value;
+  const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim(),
+    licence_classes:$('cls').value.split(',').map(s=>s.trim()).filter(Boolean),
+    address:{street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()}};
+  if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
+  data.sex=$('sex').value; data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
+  const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds;
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
   if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
-  const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
+  const fd=new FormData(); fd.append('doc_type','DRIVERS_LICENCE'); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
   if(!r.ok){ setMsg('issueMsg','err',(r.status===503?'Timestamp service unavailable, nothing was issued. ':'')+errText(r.body)); return; }

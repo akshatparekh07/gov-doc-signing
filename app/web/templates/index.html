@@ -439,11 +439,8 @@
   <div class="gate" id="gate-officer">Sign in as an officer to continue.</div>
   <div id="body-officer" style="display:none">
     <div class="card">
-      <h2>Issue a document</h2>
+      <h2>Issue a driver's licence</h2>
       <div class="grid">
-        <div><label for="dtype">Document type</label><select id="dtype">
-          <option value="DRIVERS_LICENCE">Driver's licence</option><option value="PASSPORT">Passport</option>
-          <option value="NATIONAL_ID">National ID card</option><option value="HEALTH_CARD">Health card</option></select></div>
         <div><label for="hphone">Holder's mobile number</label><input id="hphone" placeholder="+14165550123" autocomplete="off"></div>
         <div><label for="hid">Existing holder id</label><input id="hid" placeholder="Optional"></div>
       </div>
@@ -451,22 +448,15 @@
         <div><label for="fn">Family name</label><input id="fn" autocomplete="off"></div>
         <div><label for="gn">Given names</label><input id="gn" autocomplete="off"></div>
         <div><label for="dob">Date of birth</label><input id="dob" placeholder="YYYY-MM-DD" autocomplete="off"></div>
-        <div data-for="DRIVERS_LICENCE"><label for="cls">Licence classes</label><input id="cls" placeholder="e.g. G"></div>
-        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label for="sex">Sex</label><select id="sex"><option value="">(choose)</option><option>F</option><option>M</option><option>X</option></select></div>
-        <div data-for="DRIVERS_LICENCE"><label for="hgt">Height (cm)</label><input id="hgt" type="number" min="50" max="260"></div>
-        <div data-for="DRIVERS_LICENCE"><label for="eye">Eye colour</label><select id="eye"><option value="">(choose)</option></select></div>
+        <div><label for="cls">Licence classes</label><input id="cls" placeholder="e.g. G"></div>
+        <div><label for="sex">Sex</label><select id="sex"><option value="">(choose)</option><option>F</option><option>M</option><option>X</option></select></div>
+        <div><label for="hgt">Height (cm)</label><input id="hgt" type="number" min="50" max="260"></div>
+        <div><label for="eye">Eye colour</label><select id="eye"><option value="">(choose)</option></select></div>
         <div><label for="issd">Issue date</label><input id="issd" placeholder="Today"></div>
         <div><label for="expd">Expiry date</label><input id="expd" placeholder="Default"></div>
       </div>
-      <div data-for="DRIVERS_LICENCE"><label>Conditions</label><div class="checks" id="conds"></div></div>
-      <div class="grid" data-for="PASSPORT">
-        <div><label for="nat">Nationality</label><input id="nat" maxlength="2" placeholder="e.g. CA"></div>
-        <div><label for="pob">Place of birth</label><input id="pob"></div>
-      </div>
-      <div class="grid" data-for="HEALTH_CARD">
-        <div><label for="hreg">Region</label><input id="hreg"></div>
-      </div>
-      <div class="grid" data-for="DRIVERS_LICENCE NATIONAL_ID">
+      <div><label>Conditions</label><div class="checks" id="conds"></div></div>
+      <div class="grid">
         <div><label for="st">Street</label><input id="st"></div>
         <div><label for="city">City</label><input id="city"></div>
         <div><label for="reg">Region</label><input id="reg" maxlength="2" placeholder="e.g. ON"></div>
@@ -477,7 +467,7 @@
       <div class="vwrap"><div style="flex:1;min-width:240px"><input id="photo" type="file" accept="image/jpeg,image/png">
         <div id="photoMsg" class="msg"></div>
         <button id="samplePhoto" class="sec" style="display:none">Sample photo</button></div><img id="photoPrev" alt="" style="display:none"></div>
-      <button id="issueBtn">Issue document</button>
+      <button id="issueBtn">Issue licence</button>
       <div id="issueMsg" class="msg"></div>
       <div id="issueOut"></div>
     </div>

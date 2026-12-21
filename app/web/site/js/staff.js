@@ -9,7 +9,7 @@ export function viewStaffHome(root) {
   mount(root, h('h1', {}, officer ? 'Officer desk' : 'Administration'),
     h('p', { class: 'muted' }, 'Signed in as ' + session.username + '.'),
     h('div', { class: 'tiles' },
-      officer ? [tile('#/staff/issue', 'plus', 'Issue a document', 'Sign a new licence, passport, ID or health card'),
+      officer ? [tile('#/staff/issue', 'plus', 'Issue a licence', 'Sign a new driver\u2019s licence'),
         tile('#/staff/find', 'search', 'Find or revoke', 'Scan a QR code or pick a recent document')] : null,
       !officer ? [tile('#/staff/people', 'users', 'People', 'Create staff, reset codes, switch accounts off'),
         tile('#/staff/audit', 'list', 'Audit trail', 'Search and verify the tamper-proof log'),
@@ -21,15 +21,15 @@ export function viewStaffHome(root) {
 const EYES = ['BLK', 'BLU', 'BRN', 'GRY', 'GRN', 'HAZ', 'MAR', 'PNK', 'DIC', 'UNK'];
 const EYE_NAMES = { BLK: 'Black', BLU: 'Blue', BRN: 'Brown', GRY: 'Grey', GRN: 'Green', HAZ: 'Hazel', MAR: 'Maroon', PNK: 'Pink', DIC: 'Dichromatic', UNK: 'Unknown' };
 const CONDS = { CORRECTIVE_LENSES: 'Corrective lenses', HEARING_AID: 'Hearing aid', AUTOMATIC_ONLY: 'Automatic only', DAYLIGHT_ONLY: 'Daylight only', PROSTHETIC: 'Prosthetic' };
-const NEEDS_ADDRESS = ['DRIVERS_LICENCE', 'NATIONAL_ID'];
+const TYPE = 'DRIVERS_LICENCE';
 
 export async function viewIssue(root, { go, holderId } = {}) {
-  const st = { type: null, v: {}, conds: new Set(), photo: null, photoUrl: null, holder: holderId || '' };
+  const st = { v: {}, conds: new Set(), photo: null, photoUrl: null, holder: holderId || '' };
   const body = h('div', {});
-  const steps = ['Type', 'Details', 'Photo', 'Review'];
+  const steps = ['Details', 'Photo', 'Review'];
   let cur = 0;
   const bar = () => h('ol', { class: 'stepper', 'aria-label': 'Progress' }, steps.map((s, i) => h('li', { class: i === cur ? 'on' : i < cur ? 'done' : '', 'aria-current': i === cur ? 'step' : null }, (i + 1) + '. ' + s)));
-  const draw = (...kids) => { mount(root, h('a', { class: 'crumb', href: '#/staff' }, icon('back'), 'Officer desk'), h('h1', {}, 'Issue a document'), bar(), ...kids); window.scrollTo({ top: 0 }); };
+  const draw = (...kids) => { mount(root, h('a', { class: 'crumb', href: '#/staff' }, icon('back'), 'Officer desk'), h('h1', {}, 'Issue a driver\u2019s licence'), bar(), ...kids); window.scrollTo({ top: 0 }); };
   const field = (id, label, opts = {}) => {
     const inp = opts.select ? h('select', { id }, opts.select.map(([v, t]) => h('option', { value: v }, t)))
       : h('input', { id, type: opts.type || 'text', autocomplete: 'off', maxlength: opts.max || '100', inputmode: opts.mode, placeholder: opts.ph, autocapitalize: opts.cap });
@@ -38,49 +38,37 @@ export async function viewIssue(root, { go, holderId } = {}) {
     return h('div', { class: 'field' + (opts.full ? ' full' : '') }, h('label', { for: id }, label + (opts.req ? ' *' : '')), inp, opts.hint ? h('div', { class: 'hint' }, opts.hint) : null);
   };
 
-  function stepType() {
-    cur = 0;
-    const btns = Object.entries(DOC).map(([code, m]) => h('button', { type: 'button', 'aria-pressed': String(st.type === code), onclick: () => { st.type = code; stepDetails(); } }, icon(m.icon), m.name));
-    draw(h('div', { class: 'card pad stack' }, h('h2', {}, 'What are you issuing?'), h('div', { class: 'typepick' }, btns),
-      holderId ? msg('info', 'This will be added to the same holder account as the document you just issued.') : null));
-  }
-
   function stepDetails() {
-    cur = 1; const t = st.type;
+    cur = 0;
     const f = h('div', { class: 'grid2' },
       field('given_names', 'Given names', { req: true }), field('family_name', 'Family name', { req: true }),
       field('date_of_birth', 'Date of birth', { req: true, type: 'date' }),
-      t === 'PASSPORT' ? field('sex', 'Sex', { req: true, select: [['', 'Choose...'], ['F', 'Female'], ['M', 'Male'], ['X', 'Another / unspecified']] })
-        : t !== 'HEALTH_CARD' ? field('sex', 'Sex (optional)', { select: [['', 'Not stated'], ['F', 'Female'], ['M', 'Male'], ['X', 'Another / unspecified']] }) : null,
-      t === 'DRIVERS_LICENCE' ? field('classes', 'Licence classes', { req: true, ph: 'G, M', hint: 'Separate several with commas.', full: true }) : null,
-      t === 'PASSPORT' ? [field('nationality', 'Nationality (2-letter country code)', { req: true, max: '2', ph: 'CA', cap: 'characters' }), field('place_of_birth', 'Place of birth', { req: true })] : null,
-      t === 'HEALTH_CARD' ? field('region', 'Province or region', { req: true, full: true }) : null,
-      NEEDS_ADDRESS.includes(t) ? [field('street', 'Street address', { req: true, full: true }), field('city', 'City', { req: true }), field('reg', 'Province or region', { req: true }),
-        field('postal', 'Postal code', { req: true }), field('country', 'Country (2-letter code)', { req: true, max: '2', ph: 'CA', cap: 'characters' })] : null,
-      t === 'DRIVERS_LICENCE' ? [field('eye', 'Eye colour', { select: [['', 'Not stated'], ...EYES.map(e => [e, EYE_NAMES[e]])] }), field('height', 'Height in cm', { type: 'number', mode: 'numeric', max: '3' })] : null);
-    const conds = t === 'DRIVERS_LICENCE' ? h('fieldset', { class: 'full' }, h('legend', { class: 'small muted' }, 'Conditions (optional)'),
-      Object.entries(CONDS).map(([k, l]) => h('div', { class: 'check' }, (() => { const c = h('input', { type: 'checkbox', id: 'c_' + k }); c.checked = st.conds.has(k); c.addEventListener('change', () => c.checked ? st.conds.add(k) : st.conds.delete(k)); return c; })(), h('label', { for: 'c_' + k }, l)))) : null;
+      field('sex', 'Sex (optional)', { select: [['', 'Not stated'], ['F', 'Female'], ['M', 'Male'], ['X', 'Another / unspecified']] }),
+      field('classes', 'Licence classes', { req: true, ph: 'G, M', hint: 'Separate several with commas.', full: true }),
+      field('street', 'Street address', { req: true, full: true }), field('city', 'City', { req: true }), field('reg', 'Province or region', { req: true }),
+      field('postal', 'Postal code', { req: true }), field('country', 'Country (2-letter code)', { req: true, max: '2', ph: 'CA', cap: 'characters' }),
+      field('eye', 'Eye colour', { select: [['', 'Not stated'], ...EYES.map(e => [e, EYE_NAMES[e]])] }), field('height', 'Height in cm', { type: 'number', mode: 'numeric', max: '3' }));
+    const conds = h('fieldset', { class: 'full' }, h('legend', { class: 'small muted' }, 'Conditions (optional)'),
+      Object.entries(CONDS).map(([k, l]) => h('div', { class: 'check' }, (() => { const c = h('input', { type: 'checkbox', id: 'c_' + k }); c.checked = st.conds.has(k); c.addEventListener('change', () => c.checked ? st.conds.add(k) : st.conds.delete(k)); return c; })(), h('label', { for: 'c_' + k }, l))));
     const adv = h('details', {}, h('summary', {}, 'More options'),
-      h('div', { class: 'grid2' }, field('issue_date', 'Issue date (default: today)', { type: 'date' }), field('expiry_date', 'Expiry date (default by type)', { type: 'date' }),
+      h('div', { class: 'grid2' }, field('issue_date', 'Issue date (default: today)', { type: 'date' }), field('expiry_date', 'Expiry date (default: 5 years)', { type: 'date' }),
         h('div', { class: 'field full' }, h('label', { for: 'holder' }, 'Add to an existing holder (holder id)'), (() => { const i = h('input', { id: 'holder', type: 'text', autocomplete: 'off', value: st.holder }); i.addEventListener('input', () => { st.holder = i.value.trim(); }); return i; })(),
           h('div', { class: 'hint' }, 'Leave empty for a new holder. Fill it in to give the same person another document.'))));
     const err = h('div', { 'aria-live': 'polite' });
     const next = () => {
-      const need = { given_names: 'given names', family_name: 'family name', date_of_birth: 'date of birth' };
-      if (t === 'DRIVERS_LICENCE') need.classes = 'licence classes';
-      if (t === 'PASSPORT') Object.assign(need, { sex: 'sex', nationality: 'nationality', place_of_birth: 'place of birth' });
-      if (t === 'HEALTH_CARD') need.region = 'province or region';
-      if (NEEDS_ADDRESS.includes(t)) Object.assign(need, { street: 'street address', city: 'city', reg: 'province or region', postal: 'postal code', country: 'country' });
+      const need = { given_names: 'given names', family_name: 'family name', date_of_birth: 'date of birth', classes: 'licence classes',
+        street: 'street address', city: 'city', reg: 'province or region', postal: 'postal code', country: 'country' };
       for (const [k, n] of Object.entries(need)) if (!(st.v[k] || '').trim()) { mount(err, msg('err', 'Please fill in the ' + n + '.')); const el = document.getElementById(k); if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); } return; }
-      if ((st.v.nationality && !/^[A-Za-z]{2}$/.test(st.v.nationality)) || (st.v.country && !/^[A-Za-z]{2}$/.test(st.v.country))) { mount(err, msg('err', 'Country codes are 2 letters, for example CA.')); return; }
+      if (st.v.country && !/^[A-Za-z]{2}$/.test(st.v.country)) { mount(err, msg('err', 'Country codes are 2 letters, for example CA.')); return; }
       stepPhoto();
     };
-    draw(h('div', { class: 'card pad stack' }, h('h2', {}, DOC[t].name + ': details'), f, conds, adv, err,
-      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn sec', onclick: stepType }, icon('back'), 'Back'), h('button', { type: 'button', class: 'btn grow', onclick: next }, 'Next: photo'))));
+    draw(h('div', { class: 'card pad stack' }, h('h2', {}, 'Licence details'),
+      holderId ? msg('info', 'This will be added to the same holder account as the document you just issued.') : null, f, conds, adv, err,
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn grow', onclick: next }, 'Next: photo'))));
   }
 
   function stepPhoto() {
-    cur = 2;
+    cur = 1;
     const img = h('img', { alt: 'Photo preview', width: '96', height: '128' }); if (st.photoUrl) img.src = st.photoUrl;
     const set = blob => { st.photo = blob; if (st.photoUrl) URL.revokeObjectURL(st.photoUrl); st.photoUrl = URL.createObjectURL(blob); img.src = st.photoUrl; img.hidden = false; err.replaceChildren(); };
     const cam = h('input', { type: 'file', accept: 'image/*', capture: 'user', class: 'vh', id: 'pcam', 'aria-label': 'Take a photo' });
@@ -103,29 +91,26 @@ export async function viewIssue(root, { go, holderId } = {}) {
   }
 
   function buildData() {
-    const v = Object.fromEntries(Object.entries(st.v).map(([k, x]) => [k, (x || '').trim()])); const t = st.type;
-    const d = { family_name: v.family_name, given_names: v.given_names, date_of_birth: v.date_of_birth };
-    const addr = () => ({ street: v.street, city: v.city, region: v.reg, postal_code: v.postal, country: v.country.toUpperCase() });
-    if (t === 'DRIVERS_LICENCE') { d.licence_classes = v.classes.split(',').map(s => s.trim()).filter(Boolean); d.address = addr(); if (v.eye) d.eye_colour = v.eye; if (v.height) d.height_cm = parseInt(v.height, 10); if (st.conds.size) d.conditions = [...st.conds]; }
-    if (t === 'NATIONAL_ID') d.address = addr();
-    if (t === 'PASSPORT') { d.nationality = v.nationality.toUpperCase(); d.place_of_birth = v.place_of_birth; }
-    if (t === 'HEALTH_CARD') d.region = v.region;
-    if (v.sex && t !== 'HEALTH_CARD') d.sex = v.sex;
+    const v = Object.fromEntries(Object.entries(st.v).map(([k, x]) => [k, (x || '').trim()]));
+    const d = { family_name: v.family_name, given_names: v.given_names, date_of_birth: v.date_of_birth, licence_classes: v.classes.split(',').map(s => s.trim()).filter(Boolean),
+      address: { street: v.street, city: v.city, region: v.reg, postal_code: v.postal, country: v.country.toUpperCase() } };
+    if (v.eye) d.eye_colour = v.eye; if (v.height) d.height_cm = parseInt(v.height, 10); if (st.conds.size) d.conditions = [...st.conds];
+    if (v.sex) d.sex = v.sex;
     if (v.issue_date) d.issue_date = v.issue_date; if (v.expiry_date) d.expiry_date = v.expiry_date;
     if (st.holder) d.holder_id = st.holder;
     return d;
   }
 
   function stepReview() {
-    cur = 3; const d = buildData(); const err = h('div', { 'aria-live': 'polite' });
+    cur = 2; const d = buildData(); const err = h('div', { 'aria-live': 'polite' });
     const dl = h('dl', { class: 'dl' }); const add = (k, v) => { if (v) dl.append(h('dt', {}, k), h('dd', {}, String(v))); };
-    add('Document', DOC[st.type].name); add('Name', d.given_names + ' ' + d.family_name); add('Date of birth', fmtDate(d.date_of_birth));
-    add('Sex', d.sex); add('Classes', d.licence_classes && d.licence_classes.join(', ')); add('Nationality', d.nationality); add('Place of birth', d.place_of_birth);
-    add('Region', d.region); if (d.address) add('Address', `${d.address.street}, ${d.address.city}, ${d.address.region} ${d.address.postal_code}, ${d.address.country}`);
+    add('Document', DOC[TYPE].name); add('Name', d.given_names + ' ' + d.family_name); add('Date of birth', fmtDate(d.date_of_birth));
+    add('Sex', d.sex); add('Classes', d.licence_classes && d.licence_classes.join(', '));
+    add('Address', `${d.address.street}, ${d.address.city}, ${d.address.region} ${d.address.postal_code}, ${d.address.country}`);
     add('Adds to holder', d.holder_id ? d.holder_id.slice(0, 8) + '...' : 'New holder account');
     const issue = async () => {
       mount(err);
-      const fd = new FormData(); fd.append('doc_type', st.type); fd.append('data', JSON.stringify(d)); fd.append('photo', st.photo, 'photo.jpg');
+      const fd = new FormData(); fd.append('doc_type', TYPE); fd.append('data', JSON.stringify(d)); fd.append('photo', st.photo, 'photo.jpg');
       const r = await form('/api/v1/issuer/documents', fd);
       if (!r.ok) { mount(err, msg('err', friendly(r, 'issue documents'))); return; }
       done(r.body, d);
@@ -154,7 +139,7 @@ export async function viewIssue(root, { go, holderId } = {}) {
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn sec grow', onclick: () => go('#/staff/issue?holder=' + b.holder_id) }, icon('plus'), 'Issue another for this person'),
           h('a', { class: 'btn ghost grow', href: '#/staff/find/' + b.doc_id }, icon('search'), 'View this document'))));
   }
-  stepType();
+  stepDetails();
 }
 
 /* ------------------------------------------------------------------ find / revoke */

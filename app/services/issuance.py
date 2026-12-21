@@ -50,7 +50,7 @@ def licence_number_ok(num: str) -> bool:
 @dataclass
 class IssueResult:
     doc_id: str
-    licence_number: str  # the document number of any type (kept under this name for compatibility)
+    licence_number: str
     holder_id: str
     activation_code: str | None
     kid: str
@@ -130,11 +130,10 @@ class IssuanceService:
 
         # 1-3: validate, normalise, generate
         spec = DOC_TYPES[doc_type]
-        if doc_type == "DRIVERS_LICENCE":
-            classes_ok = set(ctx.settings.licence_classes)
-            bad = [c for c in data.licence_classes if c not in classes_ok]
-            if bad:
-                raise Unprocessable(f"unknown licence class(es): {', '.join(bad)}")
+        classes_ok = set(ctx.settings.licence_classes)
+        bad = [c for c in data.licence_classes if c not in classes_ok]
+        if bad:
+            raise Unprocessable(f"unknown licence class(es): {', '.join(bad)}")
         issue_date = data.issue_date or today
         expiry = data.expiry_date or add_years(issue_date, spec.default_years)
         try:

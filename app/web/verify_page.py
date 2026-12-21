@@ -21,9 +21,7 @@ PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame
             "base-uri 'none'; form-action 'none'")
 HDR = {"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
        "Referrer-Policy": "no-referrer"}
-TITLES = {"DRIVERS_LICENCE": "Driver's licence", "PASSPORT": "Passport", "NATIONAL_ID": "National ID card",
-          "HEALTH_CARD": "Health card"}
-NUMBER_KEYS = ("licence_number", "passport_number", "id_number", "card_number")
+TITLES = {"DRIVERS_LICENCE": "Driver's licence"}
 CHECK_TEXT = {
     "format": "File is readable", "algorithm": "Approved signature type", "issuer": "Signed by the trusted issuer",
     "signature": "Data unchanged since signing", "timestamp": "Independent time stamp", "schema": "Fields well-formed",
@@ -116,17 +114,15 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
         # The signed PDF is the first thing offered after the verdict, so a scanner sees the result and the file together.
         out.append(f'<a class=btn href="/v/{_e(token)}/pdf">Open the signed PDF</a>')
     if d:
-        num = next((d[k] for k in NUMBER_KEYS if k in d), "")
+        num = d.get("licence_number") or ""
         photo = d.get("photo") or ""
         img = f'<img alt="Photo on the document" src="{_e(photo)}">' if photo.startswith("data:image/") else ""
         rows = []
         if d.get("date_of_birth"):
             rows.append(("Date of birth", _date(d.get("date_of_birth"))))
         rows += [("Valid until", _date(d.get("expiry_date"))), ("Issued by", _e((v.get("issuance") or {}).get("issuer")))]
-        for k, label in (("nationality", "Nationality"), ("place_of_birth", "Place of birth"), ("sex", "Sex"),
-                         ("region", "Region")):
-            if d.get(k):
-                rows.append((label, _e(d[k])))
+        if d.get("sex"):
+            rows.append(("Sex", _e(d["sex"])))
         if d.get("licence_classes"):
             rows.append(("Classes", _e(", ".join(d["licence_classes"]))))
         kind = _e(TITLES.get(d.get("doc_type"), "Document"))

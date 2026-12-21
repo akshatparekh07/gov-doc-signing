@@ -1,22 +1,16 @@
-"""Signed payload schema (v1) and per-document-type validation rules (spec 6.3 for the driver's licence).
+"""Signed payload schema (v1) and validation rules for the driver's licence (spec 6.3).
 
-Document types: DRIVERS_LICENCE, PASSPORT, NATIONAL_ID, HEALTH_CARD. Each has its own subject model, its own
-number format and its own validity rules; the signed envelope is shared."""
+DRIVERS_LICENCE is the only document type; any other `doc_type` is refused at issuance and at verification."""
 from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 NAME_RE = re.compile(r"^[^\W\d_]+(?:[ '\-][^\W\d_]+)*$", re.UNICODE)
 LICENCE_RE = re.compile(r"^DL-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-\d{2}$")
-
-
-def number_re(prefix: str) -> re.Pattern:
-    return re.compile(rf"^{prefix}-[0-9A-HJKMNP-TV-Z]{{4}}-[0-9A-HJKMNP-TV-Z]{{4}}-\d{{2}}$")
-
 HEX512_RE = re.compile(r"^[0-9a-f]{128}$")
 ISO_Z_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 MIN_AGE_AT_ISSUE = 16
@@ -146,87 +140,6 @@ class Subject(BaseModel):
         return self
 
 
-class _SubjectBase(BaseModel):
-    """Shared rules: names, dates and validity length. Subclasses add their own number field and extras."""
-    model_config = ConfigDict(extra="forbid")
-    family_name: str
-    given_names: str
-    date_of_birth: dt.date
-    issue_date: dt.date
-    expiry_date: dt.date
-
-    MAX_YEARS: ClassVar[int] = 10
-    NUMBER_FIELD: ClassVar[str] = ""
-    PREFIX: ClassVar[str] = ""
-
-    @model_validator(mode="after")
-    def _common(self):
-        if self.expiry_date <= self.issue_date:
-            raise ValueError("expiry must be after issue")
-        if self.expiry_date > add_years(self.issue_date, self.MAX_YEARS):
-            raise ValueError(f"expiry more than {self.MAX_YEARS} years after issue")
-        if self.date_of_birth > self.issue_date:
-            raise ValueError("date of birth is after the issue date")
-        number = getattr(self, self.NUMBER_FIELD)
-        if self.PREFIX and not number_re(self.PREFIX).match(number):
-            raise ValueError("bad document number format")
-        return self
-
-
-class PassportSubject(_SubjectBase):
-    MAX_YEARS: ClassVar[int] = 10
-    NUMBER_FIELD: ClassVar[str] = "passport_number"
-    PREFIX: ClassVar[str] = "PP"
-    passport_number: str
-    sex: SEX
-    nationality: str = Field(pattern=r"^[A-Z]{2}$")
-    place_of_birth: str = Field(min_length=1, max_length=100)
-
-
-class NationalIdSubject(_SubjectBase):
-    MAX_YEARS: ClassVar[int] = 10
-    NUMBER_FIELD: ClassVar[str] = "id_number"
-    PREFIX: ClassVar[str] = "ID"
-    id_number: str
-    address: Address
-    sex: SEX | None = None
-
-
-class HealthCardSubject(_SubjectBase):
-    MAX_YEARS: ClassVar[int] = 5
-    NUMBER_FIELD: ClassVar[str] = "card_number"
-    PREFIX: ClassVar[str] = "HC"
-    card_number: str
-    region: str = Field(min_length=1, max_length=100)
-
-
-class _InputBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    family_name: str
-    given_names: str
-    date_of_birth: dt.date
-    issue_date: dt.date | None = None
-    expiry_date: dt.date | None = None
-    holder_id: str | None = Field(default=None, description="Existing holder to attach the document to")
-    holder_phone: str | None = Field(default=None, max_length=24, description="Holder's mobile number for consent codes")
-    _fam = field_validator("family_name", "given_names")(_strict_name)
-
-
-class PassportInput(_InputBase):
-    sex: SEX
-    nationality: str = Field(pattern=r"^[A-Z]{2}$")
-    place_of_birth: str = Field(min_length=1, max_length=100)
-
-
-class NationalIdInput(_InputBase):
-    address: Address
-    sex: SEX | None = None
-
-
-class HealthCardInput(_InputBase):
-    region: str = Field(min_length=1, max_length=100)
-
-
 class DocSpec:
     def __init__(self, code, title, input_model, subject_model, prefix, number_field, default_years):
         self.code, self.title, self.input_model, self.subject_model = code, title, input_model, subject_model
@@ -235,17 +148,14 @@ class DocSpec:
 
 DOC_TYPES: dict[str, DocSpec] = {d.code: d for d in (
     DocSpec("DRIVERS_LICENCE", "DRIVER'S LICENCE", LicenceInput, Subject, "DL", "licence_number", 5),
-    DocSpec("PASSPORT", "PASSPORT", PassportInput, PassportSubject, "PP", "passport_number", 10),
-    DocSpec("NATIONAL_ID", "NATIONAL ID CARD", NationalIdInput, NationalIdSubject, "ID", "id_number", 10),
-    DocSpec("HEALTH_CARD", "HEALTH CARD", HealthCardInput, HealthCardSubject, "HC", "card_number", 5),
 )}
-DocType = Literal["DRIVERS_LICENCE", "PASSPORT", "NATIONAL_ID", "HEALTH_CARD"]
+DocType = Literal["DRIVERS_LICENCE"]
 
 
 class PayloadV1(BaseModel):
     """The trusted, signed payload. `extra=forbid` so unknown keys are MALFORMED, not ignored.
 
-    `subject` is validated against the model of its `doc_type`, so a passport cannot carry licence fields."""
+    `subject` is validated against the model of its `doc_type`, so unknown fields are refused."""
     model_config = ConfigDict(extra="forbid")
     v: Literal[1]
     doc_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
