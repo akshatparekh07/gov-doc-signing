@@ -112,8 +112,11 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
     d = v.get("document") or {}
     out = [f'<div class="verdict {cls}" role=status><div class=ic aria-hidden=true><span>{icon}</span></div>'
            f'<div><h1>{_e(title)}</h1><p>{_e(text)}</p></div></div>']
-    if d:
-        # The signed PDF is the first thing offered after the verdict, so a scanner sees the result and the file together.
+    if d and v.get("disclosure") != "basic":
+        # The signed PDF carries every printed field (date of birth, address, photo...). When the result is
+        # redacted to the basic roadside view (consent mode), the full file is private, so it is NOT offered
+        # here: the holder downloads their own copy after signing in, and an officer sees the full details
+        # only after the holder agrees with a one-time consent code.
         out.append(f'<a class=btn href="/v/{_e(token)}/pdf">Open the signed PDF</a>')
     if d:
         num = next((d[k] for k in NUMBER_KEYS if k in d), "")
@@ -171,6 +174,15 @@ async def check_link(request: Request, token: str, ctx=Depends(get_ctx)):
 @limiter.limit("30/minute")
 async def open_pdf(request: Request, token: str, ctx=Depends(get_ctx)):
     from app.db.models import Document
+    if ctx.settings.disclosure_mode == "consent":
+        # Privacy gate (closes the consent bypass): the stored PDF shows the holder's full details, and
+        # anyone can hold this QR link, so the full file is never served from the public page. The full
+        # document is reachable to the holder after they sign in (/api/v1/holder/documents/<id>/pdf), or
+        # to an officer after the holder's one-time consent code (/api/v1/issuer/consent/*).
+        return _page("<div class=card><h2>Full document not shown here</h2><p>This link shows the "
+                     "verification result and the basic details only. The complete document, with the "
+                     "holder's private details, is available to the holder after they sign in, or to an "
+                     "officer after the holder agrees with a one-time code.</p></div>", 403)
     doc_id = verifylink.parse_token(ctx.settings.vault_key, token)
     name = None
     if doc_id:

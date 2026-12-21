@@ -37,6 +37,25 @@ def test_qr_is_a_short_link_and_opens_a_verified_page(client, officer, actors):
     assert pdf.status_code == 200 and pdf.content[:5] == b"%PDF-" and "inline" in pdf.headers["content-disposition"]
 
 
+def test_consent_mode_hides_the_full_pdf_from_the_public_link(client, officer, actors, ctx):
+    """In consent mode the QR page shows the basic verdict but never hands out the full PII PDF."""
+    b, hdr = _holder(client, actors, officer)
+    path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
+    object.__setattr__(ctx.settings, "disclosure_mode", "consent")
+    try:
+        page = client.get(path)
+        assert page.status_code == 200
+        assert "Genuine and unchanged" in page.text and "Doe" in page.text  # basic verdict still works
+        assert "/pdf" not in page.text                                       # no full-PDF button
+        pdf = client.get(path + "/pdf")
+        assert pdf.status_code == 403                                        # full file not served without consent
+        assert pdf.content[:5] != b"%PDF-"
+    finally:
+        object.__setattr__(ctx.settings, "disclosure_mode", "open")
+    # back in open mode the signed PDF is served as before
+    assert client.get(path + "/pdf").content[:5] == b"%PDF-"
+
+
 def test_forged_or_guessed_links_are_refused(client, officer, actors):
     b, hdr = _holder(client, actors, officer)
     path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
