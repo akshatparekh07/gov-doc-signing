@@ -426,28 +426,53 @@ function printSlip(b,data){
 }
 function addIssued(rec){ S.issued.unshift(rec); const sel=$('lkpick'); sel.insertBefore(h('option',{value:rec.doc_id},rec.licence_number+'  '+rec.name),sel.options[1]); }
 $('lkpick').onchange=()=>{ if($('lkpick').value) $('lk').value=$('lkpick').value; };
+/* Plain-language checks for the issuance form, so officers never see raw field keys or 422 text. */
+function validateLicence(data){
+  if(!data.family_name) return 'Please enter the family name.';
+  if(!data.given_names) return 'Please enter the given names.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data.date_of_birth||'')) return 'Please enter the date of birth as YYYY-MM-DD, for example 1998-04-12.';
+  const dob=new Date(data.date_of_birth+'T00:00:00');
+  if(isNaN(dob.getTime())) return 'That date of birth is not a real date. Please check it.';
+  if(dob>new Date()) return 'The date of birth cannot be in the future.';
+  if(!data.licence_classes||!data.licence_classes.length) return 'Please enter at least one licence class, for example G.';
+  if(!data.sex) return 'Please choose the sex (F, M or X).';
+  if(!data.height_cm||data.height_cm<50||data.height_cm>260) return 'Please enter the height in centimetres, between 50 and 260.';
+  if(!data.eye_colour) return 'Please choose the eye colour.';
+  const a=data.address||{};
+  if(!a.street||!a.city||!a.region||!a.postal_code||!a.country) return 'Please fill in the full home address: street, city, region, postal code and country.';
+  return null;
+}
+function friendlyIssueError(body,status){
+  if(status===503) return 'The timestamp service is unavailable, so nothing was issued. Please try again in a moment.';
+  if(body&&Array.isArray(body.detail)&&body.detail.length){
+    const e=body.detail[0]||{}; const loc=(e.loc||[]).filter(x=>x!=='body'&&x!=='data');
+    const field=loc[loc.length-1];
+    const clean=String(e.msg||'').replace(/^Value error,\s*/i,'');
+    if(clean && !/field required|not a valid|ensure this|should be|string_type|type_error|value_error|input should/i.test(clean))
+      return clean.charAt(0).toUpperCase()+clean.slice(1).replace(/\.?$/,'.');
+    const names={family_name:'family name',given_names:'given names',date_of_birth:'date of birth',licence_classes:'licence classes',sex:'sex',height_cm:'height',eye_colour:'eye colour',conditions:'conditions',street:'street',city:'city',region:'region',postal_code:'postal code',country:'country',address:'home address',photo:'photo',holder_phone:'mobile number'};
+    return 'Please check the '+(names[field]||'details entered')+' and try again.';
+  }
+  return errText(body);
+}
 $('issueBtn').onclick = async()=>{
   hideMsg('issueMsg'); clear($('issueOut'));
-  const f=samplePhotoBlob||$('photo').files[0]; if(!f){ setMsg('issueMsg','err','Choose a photo or click "Use a sample photo".'); return; }
+  const f=samplePhotoBlob||$('photo').files[0]; if(!f){ setMsg('issueMsg','err','Please choose a photo, or click "Sample photo".'); return; }
   const t=$('dtype').value;
   const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
   const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
   if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
-    if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
     data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
-    const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds; }
-  if(t==='NATIONAL_ID') data.address=addr();
-  if(t==='PASSPORT'){ data.nationality=$('nat').value.trim().toUpperCase(); data.place_of_birth=$('pob').value.trim(); }
-  if(t==='HEALTH_CARD') data.region=$('hreg').value.trim();
-  if(t==='PASSPORT' && !$('sex').value){ setMsg('issueMsg','err','A passport needs the sex field (F, M or X).'); $('issueBtn').disabled=false; return; }
-  if($('sex').value && t!=='HEALTH_CARD') data.sex=$('sex').value;
+    const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds;
+    const verr=validateLicence(data); if(verr){ setMsg('issueMsg','err',verr); return; } }
+  if($('sex').value) data.sex=$('sex').value;
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
   if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
   const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
-  if(!r.ok){ setMsg('issueMsg','err',(r.status===503?'Timestamp service unavailable, nothing was issued. ':'')+errText(r.body)); return; }
+  if(!r.ok){ setMsg('issueMsg','err',friendlyIssueError(r.body,r.status)); return; }
   const b=r.body; lastHolderId=b.holder_id; setMsg('issueMsg','ok',(DOC_NAMES[b.doc_type]||'Document')+' issued.');
   addIssued({doc_id:b.doc_id,licence_number:b.licence_number,name:data.given_names+' '+data.family_name});
   $('lk').value=b.doc_id;

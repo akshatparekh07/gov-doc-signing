@@ -23,6 +23,7 @@
   .card h2{font-size:1.05rem;margin:0 0 .6rem}
   .hint{color:var(--mute);font-size:.85rem;margin:.2rem 0 .6rem}
   label{display:block;margin:.55rem 0 .15rem;font-weight:600;font-size:.88rem}
+  label.req::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#dc2626;margin-left:5px;vertical-align:middle}
   input,select,textarea{width:100%;padding:.42rem .5rem;border:1px solid #b9c1cc;border-radius:5px;font:inherit;background:#fff}
   textarea{font-family:ui-monospace,Menlo,monospace;font-size:.8rem}
   button{margin:.7rem .4rem 0 0;padding:.48rem 1rem;border:0;border-radius:6px;background:var(--brand);color:#fff;cursor:pointer;font:inherit}
@@ -442,38 +443,36 @@
       <h2>Issue a document</h2>
       <div class="grid">
         <div><label for="dtype">Document type</label><select id="dtype">
-          <option value="DRIVERS_LICENCE">Driver's licence</option><option value="PASSPORT">Passport</option>
-          <option value="NATIONAL_ID">National ID card</option><option value="HEALTH_CARD">Health card</option></select></div>
-        <div><label for="hphone">Holder's mobile number</label><input id="hphone" placeholder="+14165550123" autocomplete="off"></div>
+          <option value="DRIVERS_LICENCE">Driver's licence</option></select></div>
+        <div><label for="hphone">Holder's mobile number</label><input id="hphone" placeholder="+14165550123" autocomplete="off">
+          <div class="hint">Needed only so the holder can later approve sharing their home address. Optional.</div></div>
         <div><label for="hid">Existing holder id</label><input id="hid" placeholder="Optional"></div>
       </div>
       <div class="grid">
-        <div><label for="fn">Family name</label><input id="fn" autocomplete="off"></div>
-        <div><label for="gn">Given names</label><input id="gn" autocomplete="off"></div>
-        <div><label for="dob">Date of birth</label><input id="dob" placeholder="YYYY-MM-DD" autocomplete="off"></div>
-        <div data-for="DRIVERS_LICENCE"><label for="cls">Licence classes</label><input id="cls" placeholder="e.g. G"></div>
-        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label for="sex">Sex</label><select id="sex"><option value="">(choose)</option><option>F</option><option>M</option><option>X</option></select></div>
-        <div data-for="DRIVERS_LICENCE"><label for="hgt">Height (cm)</label><input id="hgt" type="number" min="50" max="260"></div>
-        <div data-for="DRIVERS_LICENCE"><label for="eye">Eye colour</label><select id="eye"><option value="">(choose)</option></select></div>
-        <div><label for="issd">Issue date</label><input id="issd" placeholder="Today"></div>
-        <div><label for="expd">Expiry date</label><input id="expd" placeholder="Default"></div>
+        <div><label class="req" for="fn" title="Required">Family name</label><input id="fn" autocomplete="off"></div>
+        <div><label class="req" for="gn" title="Required">Given names</label><input id="gn" autocomplete="off"></div>
+        <div><label class="req" for="dob" title="Required">Date of birth</label><input id="dob" placeholder="YYYY-MM-DD" autocomplete="off">
+          <div class="hint">Used to work out the holder's age. Format: YYYY-MM-DD, e.g. 1998-04-12.</div></div>
+        <div data-for="DRIVERS_LICENCE"><label class="req" for="cls" title="Required">Licence classes</label><input id="cls" placeholder="e.g. G">
+          <div class="hint">One or more, separated by commas, e.g. G, G2.</div></div>
+        <div data-for="DRIVERS_LICENCE PASSPORT NATIONAL_ID"><label class="req" for="sex" title="Required">Sex</label><select id="sex"><option value="">(choose)</option><option>F</option><option>M</option><option>X</option></select></div>
+        <div data-for="DRIVERS_LICENCE"><label class="req" for="hgt" title="Required">Height (cm)</label><input id="hgt" type="number" min="50" max="260" placeholder="e.g. 168"></div>
+        <div data-for="DRIVERS_LICENCE"><label class="req" for="eye" title="Required">Eye colour</label><select id="eye"><option value="">(choose)</option></select></div>
+        <div><label for="issd">Issue date</label><input id="issd" placeholder="YYYY-MM-DD">
+          <div class="hint">Leave blank to use today.</div></div>
+        <div><label for="expd">Expiry date</label><input id="expd" placeholder="YYYY-MM-DD">
+          <div class="hint">Leave blank for the default 5-year term.</div></div>
       </div>
-      <div data-for="DRIVERS_LICENCE"><label>Conditions</label><div class="checks" id="conds"></div></div>
-      <div class="grid" data-for="PASSPORT">
-        <div><label for="nat">Nationality</label><input id="nat" maxlength="2" placeholder="e.g. CA"></div>
-        <div><label for="pob">Place of birth</label><input id="pob"></div>
-      </div>
-      <div class="grid" data-for="HEALTH_CARD">
-        <div><label for="hreg">Region</label><input id="hreg"></div>
-      </div>
+      <div data-for="DRIVERS_LICENCE"><label>Conditions</label><div class="hint">Tick any that apply. Optional.</div><div class="checks" id="conds"></div></div>
       <div class="grid" data-for="DRIVERS_LICENCE NATIONAL_ID">
-        <div><label for="st">Street</label><input id="st"></div>
-        <div><label for="city">City</label><input id="city"></div>
-        <div><label for="reg">Region</label><input id="reg" maxlength="2" placeholder="e.g. ON"></div>
-        <div><label for="pc">Postal code</label><input id="pc"></div>
-        <div><label for="cc">Country</label><input id="cc" value="CA" maxlength="2"></div>
+        <div><label class="req" for="st" title="Required">Street</label><input id="st" placeholder="e.g. 123 Main St, Unit 4"></div>
+        <div><label class="req" for="city" title="Required">City</label><input id="city" placeholder="e.g. Toronto"></div>
+        <div><label class="req" for="reg" title="Required">Region</label><input id="reg" maxlength="2" placeholder="e.g. ON"></div>
+        <div><label class="req" for="pc" title="Required">Postal code</label><input id="pc" placeholder="e.g. A1A 1A1"></div>
+        <div><label class="req" for="cc" title="Required">Country</label><input id="cc" value="CA" maxlength="2" placeholder="2-letter code, e.g. CA"></div>
       </div>
-      <label for="photo">Photo</label>
+      <label class="req" for="photo" title="Required">Photo</label>
+      <div class="hint">A clear, forward-facing headshot (JPEG or PNG).</div>
       <div class="vwrap"><div style="flex:1;min-width:240px"><input id="photo" type="file" accept="image/jpeg,image/png">
         <div id="photoMsg" class="msg"></div>
         <button id="samplePhoto" class="sec" style="display:none">Sample photo</button></div><img id="photoPrev" alt="" style="display:none"></div>
