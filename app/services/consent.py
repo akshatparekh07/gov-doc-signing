@@ -25,8 +25,11 @@ PUBLIC_REQUESTER = "public-verify-link"
 # Set only while an officer's confirmed request is being answered; the verifier then returns everything.
 FULL_DISCLOSURE: ContextVar[bool] = ContextVar("full_disclosure", default=False)
 
+# What a roadside verifier sees without the holder's consent: the same facts printed on the face of a
+# physical licence. Only the home address (and the residence "region") stays behind the consent code.
 BASIC_KEYS = {"doc_id", "doc_type", "licence_number", "passport_number", "id_number", "card_number", "family_name",
-              "given_names", "licence_classes", "issue_date", "expiry_date", "photo"}
+              "given_names", "date_of_birth", "sex", "height_cm", "eye_colour", "conditions", "nationality",
+              "place_of_birth", "licence_classes", "issue_date", "expiry_date", "photo"}
 
 
 def mask_phone(phone: str) -> str:

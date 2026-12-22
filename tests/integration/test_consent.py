@@ -25,7 +25,7 @@ def _with_phone(client, officer):
     return r.json()
 
 
-def test_basic_result_hides_private_details(client, officer, actors, ctx, consent_mode):
+def test_basic_result_shows_roadside_but_hides_home_address(client, officer, actors, ctx, consent_mode):
     object.__setattr__(ctx.settings, "otp_console_mode", False)
     iss = _with_phone(client, officer)
     r = client.post("/api/v1/auth/holder/activate", json={
@@ -37,8 +37,11 @@ def test_basic_result_hides_private_details(client, officer, actors, ctx, consen
     assert v["result"] in ("VALID", "VALID_WITH_WARNINGS") and v["disclosure"] == "basic"
     d = v["document"]
     assert d["family_name"] == "Doe" and "photo" in d
-    for hidden in ("date_of_birth", "address", "sex", "height_cm", "eye_colour"):
-        assert hidden not in d
+    # roadside fields a verifier can see at a glance (as printed on the licence) are shown without consent
+    for shown in ("date_of_birth", "sex", "height_cm", "eye_colour", "licence_classes"):
+        assert shown in d
+    # only the home address stays behind the consent code
+    assert "address" not in d
     assert "age_years" not in v.get("derived", {})
 
 
@@ -58,6 +61,7 @@ def test_full_details_need_the_holders_code(client, officer, caplog, consent_mod
     assert ok.status_code == 200, ok.text
     body = ok.json()
     assert body["disclosure"] == "full" and body["document"]["date_of_birth"] == "1998-04-12"
+    assert "123 Example" in body["document"]["address"]["street"]  # home address is revealed only with consent
     again = client.post("/api/v1/issuer/consent/confirm", headers=officer,
                         json={"challenge_id": ch["challenge_id"], "code": code})
     assert again.status_code == 401  # one code, one look
@@ -75,10 +79,11 @@ def test_public_qr_reveal_needs_the_holders_code(client, officer, ctx, caplog, c
     iss = _with_phone(client, officer)
     token = verifylink.make_token(ctx.settings.vault_key, iss["doc_id"])
 
-    # Default public view: offer to reveal, but DOB hidden and the raw PDF never offered.
+    # Default public view: roadside details (incl. DOB) shown, but the home address is hidden and the raw PDF never offered.
     page = client.get(f"/v/{token}").text
     assert "See private details" in page
-    assert "1998-04-12" not in page and "Open the signed PDF" not in page
+    assert "1998-04-12" in page  # DOB is a roadside field now
+    assert "123 Example" not in page and "Open the signed PDF" not in page
 
     # Step 1: request a code -> the confirm form, with the code sent to the holder's phone.
     caplog.set_level(logging.WARNING)
@@ -87,19 +92,19 @@ def test_public_qr_reveal_needs_the_holders_code(client, officer, ctx, caplog, c
     code = re.search(r"CONSENT CODE .*code=(\d{6})", caplog.text).group(1)
     cid = re.search(r'name=challenge_id value="([0-9a-f]+)"', r1.text).group(1)
 
-    # Wrong code: details stay hidden, form shown again to retry.
+    # Wrong code: the home address stays hidden, form shown again to retry.
     bad = client.post(f"/v/{token}/reveal/confirm",
                       data={"challenge_id": cid, "code": "000000" if code != "000000" else "111111"})
-    assert bad.status_code == 200 and "1998-04-12" not in bad.text and "current code" in bad.text
+    assert bad.status_code == 200 and "123 Example" not in bad.text and "current code" in bad.text
     assert "Show details" in bad.text
 
-    # Correct code: DOB revealed on the page; the raw PDF is still never offered.
+    # Correct code: the home address is revealed on the page; the raw PDF is still never offered.
     ok = client.post(f"/v/{token}/reveal/confirm", data={"challenge_id": cid, "code": code})
-    assert ok.status_code == 200 and "1998-04-12" in ok.text and "Open the signed PDF" not in ok.text
+    assert ok.status_code == 200 and "123 Example" in ok.text and "Open the signed PDF" not in ok.text
 
     # One code, one look: reusing it does not reveal again.
     again = client.post(f"/v/{token}/reveal/confirm", data={"challenge_id": cid, "code": code})
-    assert again.status_code == 200 and "1998-04-12" not in again.text
+    assert again.status_code == 200 and "123 Example" not in again.text
 
 
 def _console(ctx):

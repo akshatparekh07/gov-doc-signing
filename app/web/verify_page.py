@@ -123,8 +123,8 @@ def _consent_card(token: str, consent=None) -> str:
                 f'{err}<button class=btn type=submit>Show details</button></form>')
     err = f'<p class=err>{_e(consent[1])}</p>' if state == "error" and len(consent) > 1 and consent[1] else ""
     return (f'<form class=card method=post action="/v/{t}/reveal/request">'
-            "<h2>Private details hidden</h2>"
-            "<p>Date of birth and other private details are shown only after the holder agrees with a "
+            "<h2>Home address hidden</h2>"
+            "<p>The holder&#39;s home address is shown only after they agree, with a "
             f"one-time code sent to their phone.</p>{err}"
             "<button class=btn type=submit>See private details</button></form>")
 
@@ -153,20 +153,27 @@ def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool =
         if d.get("date_of_birth"):
             rows.append(("Date of birth", _date(d.get("date_of_birth"))))
         rows += [("Valid until", _date(d.get("expiry_date"))), ("Issued by", _e((v.get("issuance") or {}).get("issuer")))]
-        for k, label in (("nationality", "Nationality"), ("place_of_birth", "Place of birth"), ("sex", "Sex"),
-                         ("region", "Region")):
+        for k, label in (("sex", "Sex"), ("height_cm", "Height"), ("eye_colour", "Eye colour"),
+                         ("nationality", "Nationality"), ("place_of_birth", "Place of birth")):
             if d.get(k):
-                rows.append((label, _e(d[k])))
+                rows.append((label, _e(d[k]) + (" cm" if k == "height_cm" else "")))
         if d.get("licence_classes"):
             rows.append(("Classes", _e(", ".join(d["licence_classes"]))))
+        if d.get("conditions"):
+            rows.append(("Conditions", _e(", ".join(d["conditions"]))))
         kind = _e(TITLES.get(d.get("doc_type"), "Document"))
         out.append(f'<div class=card><div class=head>{img}<div><div class=kind>{kind}'
                    f'</div><div class=nm>{_e(d.get("given_names"))} {_e(d.get("family_name"))}</div>'
                    f'<div class=num>{_e(num)}</div></div></div><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
     if (consent[0] if consent else None) == "granted" and d:
-        out.append("<div class=card><h2>Private details</h2><p><small>Shown once, with the holder&#39;s "
-                   "consent.</small></p></div>")
+        addr = d.get("address") or {}
+        line2 = " ".join(x for x in (addr.get("region"), addr.get("postal_code")) if x)
+        addr_str = ", ".join(_e(p) for p in (addr.get("street"), addr.get("city"), line2, addr.get("country")) if p)
+        body = (f"<dl><dt>Home address</dt><dd>{addr_str}</dd></dl>" if addr_str
+                else "<p><small>No additional private details on this document.</small></p>")
+        out.append("<div class=card><h2>Private details</h2>"
+                   "<p><small>Shown once, with the holder&#39;s consent.</small></p>" + body + "</div>")
     elif v.get("disclosure") == "basic" and d:
         out.append(_consent_card(token, consent))
     bad = [i for i in (v.get("integrity") or []) if i.get("status") == "changed"]

@@ -51,9 +51,10 @@ def test_consent_mode_shows_roadside_fields_but_not_the_full_pdf(client, officer
         assert b["licence_number"] in page                     # the document number
         assert "src=\"data:image/" in page                     # the signed photo, to compare against the holder
         assert "Valid until" in page and "Classes" in page     # validity + licence classes
-        # the full private details are NOT: redacted on the page, and the full PDF is refused
-        assert "1998-04-12" not in page and "123 Example" not in page
-        assert "Private details hidden" in page
+        assert "1998-04-12" in page                            # roadside fields such as DOB are shown
+        # the home address is NOT shown without consent, and the full PDF is refused
+        assert "123 Example" not in page
+        assert "Home address hidden" in page
         assert "/pdf" not in page                              # no full-PDF button
         pdf = client.get(path + "/pdf")
         assert pdf.status_code == 403 and pdf.content[:5] != b"%PDF-"
