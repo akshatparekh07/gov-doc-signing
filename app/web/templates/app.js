@@ -453,7 +453,11 @@ function friendlyIssueError(body,status){
     pairs=body.errors.map(e=>[(e.loc||[]).filter(x=>!/^(body|data)$/.test(x)&&!/^\d+$/.test(x)).pop(),String(e.msg||'')]);
   else if(body&&typeof body.detail==='string'&&body.detail.includes(':')&&!/validation failed/i.test(body.detail))
     pairs=body.detail.split(';').map(s=>{ const i=s.indexOf(':'); if(i<0) return ['',s.trim()];
-      return [s.slice(0,i).trim().split('.').filter(p=>!/^\d+$/.test(p)).pop(),s.slice(i+1).trim()]; });
+      const head=s.slice(0,i).trim();
+      // only a bare field path (no spaces) is a field name; free-form messages like
+      // "unknown licence class(es): ZZ" are surfaced whole
+      if(!/^[a-z_][\w.]*$/i.test(head)) return ['',s.trim()];
+      return [head.split('.').filter(p=>!/^\d+$/.test(p)).pop(),s.slice(i+1).trim()]; });
   if(pairs.length){
     let [field,msg]=pairs[0]; msg=msg.replace(/^Value error,\s*/i,'');
     const nm=FIELD_NAMES[field]||'details entered';
