@@ -567,7 +567,7 @@ async function loadMyDocs(){
           d.document_number?h('div',{class:'idnum'},d.document_number):null,
           h('dl',{class:'iddates'},h('dt',{},'Issued'),h('dd',{},fmtDate(d.issued_at)),h('dt',{},'Expires'),h('dd',{},fmtDate(d.expires_at)))),
         img),
-      active?null:h('div',{class:'msg err',style:'display:block'},
+      active?null:h('div',{class:'msg err',style:'display:block;margin:.2rem 1.2rem .9rem'},
         'This document has been revoked.'+(REVOKE_REASONS_H[d.revoke_reason]?' Reason: '+REVOKE_REASONS_H[d.revoke_reason]+'.':'')
         +' The PDF can no longer be downloaded or shared. Its QR code still shows "revoked" when scanned.'),
       h('div',{class:'idactions'}, active?[
