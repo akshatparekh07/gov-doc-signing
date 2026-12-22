@@ -132,6 +132,8 @@ def _consent_card(token: str, consent=None) -> str:
 def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool = True, consent=None) -> str:
     res = v.get("result", "MALFORMED")
     cls, title, text = VERDICT.get(res, VERDICT["MALFORMED"])
+    if res == "REVOKED" and v.get("message"):
+        text = v["message"]  # includes the revocation reason
     if any(w.get("code") == "PDF_MODIFIED" for w in (v.get("warnings") or [])):
         cls, title, text = ("warn", "This PDF file was modified",
                             "The signed details below are genuine, but the PDF itself was changed after it was issued. "

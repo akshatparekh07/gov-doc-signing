@@ -77,10 +77,17 @@ def test_forged_or_guessed_links_are_refused(client, officer, actors):
 def test_revoked_document_does_not_show_valid(client, officer, actors):
     b, hdr = _holder(client, actors, officer)
     path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
+    # before revoking, the holder can download their PDF
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/pdf", headers=hdr).status_code == 200
     r = client.post(f"/api/v1/issuer/licences/{b['doc_id']}/revoke", headers=officer, json={"reason": "LOST"})
     assert r.status_code in (200, 204), r.text
+    # scanning the QR shows revoked, with the reason
     page = client.get(path)
     assert "Genuine and unchanged" not in page.text and "REVOKED" in page.text.upper()
+    assert "Reported lost" in page.text
+    # the holder can no longer download or share the revoked licence, but its QR still works
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/pdf", headers=hdr).status_code == 403
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/qr", headers=hdr).status_code == 200
 
 
 def test_scanned_link_text_and_image_verify_through_the_api(client, officer, actors):

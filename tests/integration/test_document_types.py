@@ -61,9 +61,13 @@ def test_one_holder_many_separate_documents(client, officer, actors):
     assert client.post(f"/api/v1/issuer/licences/{passport_id}/revoke", headers=officer,
                        json={"reason": "LOST"}).status_code == 200
     for doc_id, t in ids.items():
+        if t == "PASSPORT":
+            # the revoked document can no longer be downloaded by the holder
+            assert client.get(f"/api/v1/holder/documents/{doc_id}/pdf", headers=hdr).status_code == 403
+            continue
         pdf = get_pdf(client, hdr, doc_id)
         res = client.post("/api/v1/verify/pdf", files={"file": ("d.pdf", pdf, "application/pdf")}).json()["result"]
-        assert (res == "REVOKED") == (t == "PASSPORT"), (t, res)
+        assert res != "REVOKED", (t, res)
 
 
 def test_a_type_cannot_carry_another_types_fields_or_be_relabelled(client, officer):

@@ -391,6 +391,7 @@ $('reissueBtn').onclick=async()=>{
 ['CORRECTIVE_LENSES','HEARING_AID','AUTOMATIC_ONLY','DAYLIGHT_ONLY','PROSTHETIC','NONE_SPECIFIED']
   .forEach(c=>$('conds').append(h('label',{},h('input',{type:'checkbox',value:c}),c.replace(/_/g,' ').toLowerCase())));
 const DOC_NAMES={DRIVERS_LICENCE:"Driver's licence",PASSPORT:'Passport',NATIONAL_ID:'National ID card',HEALTH_CARD:'Health card'};
+const REVOKE_REASONS_H={LOST:'Reported lost',STOLEN:'Reported stolen',SUSPENDED:'Suspended by the authority',DATA_ERROR:'Issued with incorrect details',SUPERSEDED:'Replaced by a newer document'};
 function syncDocFields(){ const t=$('dtype').value;
   document.querySelectorAll('#body-officer [data-for]').forEach(el=>{ el.style.display=el.dataset.for.split(' ').includes(t)?'':'none'; }); }
 $('dtype').onchange=syncDocFields; syncDocFields();
@@ -566,7 +567,10 @@ async function loadMyDocs(){
           d.document_number?h('div',{class:'idnum'},d.document_number):null,
           h('dl',{class:'iddates'},h('dt',{},'Issued'),h('dd',{},fmtDate(d.issued_at)),h('dt',{},'Expires'),h('dd',{},fmtDate(d.expires_at)))),
         img),
-      h('div',{class:'idactions'},
+      active?null:h('div',{class:'msg err',style:'display:block'},
+        'This document has been revoked.'+(REVOKE_REASONS_H[d.revoke_reason]?' Reason: '+REVOKE_REASONS_H[d.revoke_reason]+'.':'')
+        +' The PDF can no longer be downloaded or shared. Its QR code still shows "revoked" when scanned.'),
+      h('div',{class:'idactions'}, active?[
         h('button',{onclick:()=>getPdf(d.doc_id,false)},'Download PDF'),
         h('button',{class:'sec',onclick:()=>shareDoc(d,img)},'Share'),
         h('button',{class:'sec',onclick:()=>getPdf(d.doc_id,true)},'Check it'),
@@ -576,7 +580,11 @@ async function loadMyDocs(){
             h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large'),
             h('button',{class:'sec',onclick:()=>getQr(d.doc_id,'offline')},'Offline QR'),
             h('button',{class:'sec',onclick:()=>tamperTest(d.doc_id)},'Tamper test'),
-            h('div',{class:'idid'},'ID '+d.doc_id)))));
+            h('div',{class:'idid'},'ID '+d.doc_id)))
+      ]:[
+        h('button',{class:'sec',onclick:()=>getQr(d.doc_id)},'Download QR'),
+        h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large')
+      ]));
     box.append(card);
     api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/qr').then(q=>{ if(q.ok) img.src=URL.createObjectURL(q.body); });
     api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/photo').then(q=>{ if(q.ok){ ph.onload=()=>phBox.classList.add('loaded'); ph.src=URL.createObjectURL(q.body); ph.style.display=''; } });

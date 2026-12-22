@@ -267,7 +267,10 @@ class VerificationService:
             except Exception:  # noqa: BLE001
                 raise _Stop("INVALID_SIGNATURE", "revocation", "revocation list unavailable or invalid") from None
             if payload.doc_id in revoked:
-                raise _Stop("REVOKED", "revocation", "document has been revoked")
+                reason = self._revoke_reason_label(payload.doc_id)
+                raise _Stop("REVOKED", "revocation",
+                            "The authority has cancelled this document. Do not accept it."
+                            + (f" Reason: {reason}." if reason else ""))
             checks["revocation"] = "pass"
             # 10: the PDF file itself: signature over every byte, then what is printed on the page
             if mode == "pdf":
@@ -356,6 +359,21 @@ class VerificationService:
         return info
 
     # --- response shaping -----------------------------------------------------------
+    _REVOKE_REASON_LABELS = {"LOST": "Reported lost", "STOLEN": "Reported stolen",
+                             "SUSPENDED": "Suspended by the authority", "DATA_ERROR": "Issued with incorrect details",
+                             "SUPERSEDED": "Replaced by a newer document"}
+
+    def _revoke_reason_label(self, doc_id: str) -> str | None:
+        """Friendly text for why a document was revoked, read from the registry (demo: not part of the signed list)."""
+        from app.db.models import Document
+        try:
+            with self.ctx.session() as s:
+                d = s.get(Document, doc_id)
+                code = d.revoke_reason if d is not None else None
+        except Exception:  # noqa: BLE001  the verdict stands even if the reason can't be read
+            return None
+        return self._REVOKE_REASON_LABELS.get(code, code) if code else None
+
     def _document(self, p: PayloadV1, photo: bytes | None) -> dict:
         s = p.subject.model_dump(mode="json", exclude_none=True)
         d = {"doc_id": p.doc_id, "doc_type": p.doc_type, **s}

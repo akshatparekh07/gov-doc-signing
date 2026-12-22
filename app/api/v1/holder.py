@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 
 from app.api.deps import get_ctx, holder_only
-from app.core.errors import NotFound
+from app.core.errors import Forbidden, NotFound
 from app.db.models import Document
 
 router = APIRouter(prefix="/api/v1/holder", tags=["holder"])
@@ -37,6 +37,7 @@ def list_documents(holder=Depends(holder_only), ctx=Depends(get_ctx)):
         rows = s.execute(select(Document).where(Document.holder_id == holder["user_id"])
                          .order_by(Document.iat.desc())).scalars().all()
         return {"documents": [{"doc_id": d.doc_id, "doc_type": d.doc_type, "status": d.status,
+                               "revoke_reason": d.revoke_reason,
                                "issued_at": _iso(d.iat), "expires_at": _iso(d.exp),
                                **_card_summary(ctx, d.vault_pdf)} for d in rows]}
 
@@ -48,6 +49,9 @@ def download_pdf(request: Request, doc_id: str, holder=Depends(holder_only), ctx
         # IDOR guard: another holder's document looks exactly like a missing one
         if d is None or d.holder_id != holder["user_id"]:
             raise NotFound("document not found")
+        # A revoked licence can no longer be downloaded or shared (it is only verifiable via its QR).
+        if d.status != "ACTIVE":
+            raise Forbidden("this licence has been revoked and can no longer be downloaded or shared")
         name = d.vault_pdf
     pdf = ctx.vault.get(name)
     ctx.audit.log("DOCUMENT_DOWNLOADED", actor={"user_id": holder["user_id"], "username": holder["username"],
