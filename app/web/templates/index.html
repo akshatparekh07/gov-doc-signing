@@ -444,8 +444,8 @@
       <div class="grid">
         <div><label for="dtype">Document type</label><select id="dtype">
           <option value="DRIVERS_LICENCE">Driver's licence</option></select></div>
-        <div><label for="hphone">Holder's mobile number</label><input id="hphone" placeholder="+14165550123" autocomplete="off">
-          <div class="hint">Used to text the holder their sign-in codes (and their secret key when issued). Fill it in so they can sign in with their document number.</div></div>
+        <div><label class="req" for="hphone" title="Required for a new holder">Holder's mobile number</label><input id="hphone" placeholder="+14165550123" autocomplete="off">
+          <div class="hint">Used to text the holder their sign-in codes (and their secret key when issued). Required for a new holder; not needed if you fill in an existing holder id below.</div></div>
         <div><label for="hid">Existing holder id</label><input id="hid" placeholder="Optional"></div>
       </div>
       <div class="grid">
@@ -468,7 +468,7 @@
         <div><label class="req" for="st" title="Required">Street</label><input id="st" placeholder="e.g. 123 Main St, Unit 4"></div>
         <div><label class="req" for="city" title="Required">City</label><input id="city" placeholder="e.g. Toronto"></div>
         <div><label class="req" for="reg" title="Required">Region</label><input id="reg" maxlength="2" placeholder="e.g. ON"></div>
-        <div><label class="req" for="pc" title="Required">Postal code</label><input id="pc" placeholder="e.g. A1A 1A1"></div>
+        <div><label class="req" for="pc" title="Required">Postal code</label><input id="pc" placeholder="e.g. M5V 3L9"></div>
         <div><label class="req" for="cc" title="Required">Country</label><input id="cc" value="CA" maxlength="2" placeholder="2-letter code, e.g. CA"></div>
       </div>
       <label class="req" for="photo" title="Required">Photo</label>

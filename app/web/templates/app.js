@@ -443,17 +443,31 @@ function validateLicence(data){
   if(!a.street||!a.city||!a.region||!a.postal_code||!a.country) return 'Please fill in the full home address: street, city, region, postal code and country.';
   return null;
 }
+const FIELD_NAMES={family_name:'family name',given_names:'given names',date_of_birth:'date of birth',licence_classes:'licence classes',sex:'sex',height_cm:'height',eye_colour:'eye colour',conditions:'conditions',street:'street',city:'city',region:'region',postal_code:'postal code',country:'country',address:'home address',photo:'photo',holder_phone:'mobile number',issue_date:'issue date',expiry_date:'expiry date'};
 function friendlyIssueError(body,status){
   if(status===503) return 'The timestamp service is unavailable, so nothing was issued. Please try again in a moment.';
-  if(body&&Array.isArray(body.detail)&&body.detail.length){
-    const e=body.detail[0]||{}; const loc=(e.loc||[]).filter(x=>x!=='body'&&x!=='data');
-    const field=loc[loc.length-1];
-    const clean=String(e.msg||'').replace(/^Value error,\s*/i,'');
-    if(clean && !/field required|not a valid|ensure this|should be|string_type|type_error|value_error|input should/i.test(clean))
-      return clean.charAt(0).toUpperCase()+clean.slice(1).replace(/\.?$/,'.');
-    const names={family_name:'family name',given_names:'given names',date_of_birth:'date of birth',licence_classes:'licence classes',sex:'sex',height_cm:'height',eye_colour:'eye colour',conditions:'conditions',street:'street',city:'city',region:'region',postal_code:'postal code',country:'country',address:'home address',photo:'photo',holder_phone:'mobile number'};
-    return 'Please check the '+(names[field]||'details entered')+' and try again.';
+  if(body&&body.code==='HOLDER_PHONE_REQUIRED') return "Please enter the holder's mobile number so they can get their sign-in codes, or enter an existing holder id.";
+  // the server reports validation either as an "errors" list or as a single "field: message" string
+  let pairs=[];
+  if(body&&Array.isArray(body.errors))
+    pairs=body.errors.map(e=>[(e.loc||[]).filter(x=>!/^(body|data)$/.test(x)&&!/^\d+$/.test(x)).pop(),String(e.msg||'')]);
+  else if(body&&typeof body.detail==='string'&&body.detail.includes(':')&&!/validation failed/i.test(body.detail))
+    pairs=body.detail.split(';').map(s=>{ const i=s.indexOf(':'); if(i<0) return ['',s.trim()];
+      return [s.slice(0,i).trim().split('.').filter(p=>!/^\d+$/.test(p)).pop(),s.slice(i+1).trim()]; });
+  if(pairs.length){
+    let [field,msg]=pairs[0]; msg=msg.replace(/^Value error,\s*/i,'');
+    const nm=FIELD_NAMES[field]||'details entered';
+    if(/^(issue_date|expiry_date|date_of_birth)$/.test(field)||/valid date|invalid character in year/i.test(msg))
+      return 'Please enter the '+nm+' as YYYY-MM-DD, for example 1998-04-12.';
+    if(/unicode letters|letters, spaces/i.test(msg)) return 'The '+nm+" can only contain letters, spaces, hyphens and apostrophes.";
+    if(/field required/i.test(msg)) return 'Please fill in the '+nm+'.';
+    // a clean human message (e.g. the Canadian postal-code / province rules) is shown as-is
+    if(msg && !/input should|ensure this|string_type|type_error|value_error\.|not a valid/i.test(msg))
+      return msg.charAt(0).toUpperCase()+msg.slice(1).replace(/\.?$/,'.');
+    return 'Please check the '+nm+' and try again.';
   }
+  if(body&&typeof body.detail==='string'){ const d=body.detail.replace(/^Value error,\s*/i,'');
+    if(d && !/validation failed/i.test(d)) return d.charAt(0).toUpperCase()+d.slice(1).replace(/\.?$/,'.'); }
   return errText(body);
 }
 $('issueBtn').onclick = async()=>{
@@ -470,6 +484,7 @@ $('issueBtn').onclick = async()=>{
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
   if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
+  if(!data.holder_id && !data.holder_phone){ setMsg('issueMsg','err',"Please enter the holder's mobile number (with country code, e.g. +14165550123) so they can get their sign-in codes. It isn't needed if you fill in an existing holder id."); return; }
   const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
