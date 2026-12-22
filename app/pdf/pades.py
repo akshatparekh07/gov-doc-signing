@@ -116,6 +116,12 @@ def check_pades(pdf: bytes, root: x509.Certificate | None, issuing: list[x509.Ce
                  "signer_trusted": bool(st.trusted)}
         if not st.intact or not st.valid:
             return PadesResult(False, "the bytes of the file no longer match the issuer's signature", True, facts)
+        # The issuer signs the whole file. Anything less than full coverage means bytes were appended or an
+        # incremental revision was added after signing (e.g. a "Save" in another PDF app) -- treat as changed.
+        cov = getattr(st, "coverage", None)
+        facts["coverage"] = getattr(cov, "name", None)
+        if cov is not None and getattr(cov, "name", "") != "ENTIRE_FILE":
+            return PadesResult(False, "data was added to the file after the issuer signed it", True, facts)
         mod = getattr(st, "modification_level", None)
         facts["changes_after_signing"] = getattr(mod, "name", "NONE") if mod is not None else "NONE"
         if mod is not None and getattr(mod, "name", "") not in ("NONE", "LTA_UPDATES"):

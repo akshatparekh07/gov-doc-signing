@@ -28,6 +28,27 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_PDF = 10 * 1024 * 1024
 
+# Plain-language messages for the "cannot even read a credential out of this" cases (MALFORMED). These are
+# shown to a non-technical verifier. They are deliberately NOT "altered": a file with no embedded credential is
+# not a Gov-Doc document at all, whereas a genuine signed PDF that was edited is reported as PDF_ALTERED (with the
+# field-by-field breakdown) by the checks further down.
+NO_CREDENTIAL_MESSAGE = (
+    "This is not a Gov-Doc document: it has no embedded digital signature. It looks like the file was re-saved or "
+    "exported by another app (for example Canva, or 'print to PDF'), which removes the signature. Upload the "
+    "original PDF you downloaded from Gov-Doc (renaming the file is fine; re-saving it in another app is not).")
+
+
+def _friendly_pdf_error(detail: str) -> str:
+    d = (detail or "").lower()
+    if "credential.jws" in d:  # missing, or present but unreadable
+        return NO_CREDENTIAL_MESSAGE
+    if "not a pdf" in d:
+        return "This is not a PDF file. Upload the PDF you downloaded from Gov-Doc."
+    if "encrypted" in d:
+        return ("This PDF is password-protected, so it cannot be checked. Upload the original, unprotected PDF "
+                "from Gov-Doc.")
+    return detail
+
 
 class _Stop(Exception):
     def __init__(self, result: str, check: str, message: str):
@@ -47,7 +68,7 @@ class VerificationService:
         try:
             ex = extract_credential(pdf)
         except PDFFormatError as e:
-            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+            return self._response("MALFORMED", {"format": "fail"}, [], message=_friendly_pdf_error(str(e)))
         return self._run(ex.jws, tst=ex.tsr, photo=ex.photo, pdf=pdf, mode="pdf")
 
     def verify_link_token(self, token: str) -> dict:

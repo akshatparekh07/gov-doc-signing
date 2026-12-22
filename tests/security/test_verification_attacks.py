@@ -270,6 +270,30 @@ def test_resave_in_another_tool_gives_warning(client, pdf):
     assert any(i["check"] == "file_signature" and i["status"] == "changed" for i in r["integrity"])
 
 
+def test_bytes_appended_after_signing_are_altered(client, pdf):
+    """A plain append after %%EOF (e.g. a crude edit or a tool that tacks data on) must not pass as genuine:
+    the issuer signs the whole file, so less-than-full coverage is reported as changed, never VALID."""
+    tampered = pdf + b"\n% extra bytes added after the issuer signed\n"
+    r = _verify_pdf(client, tampered)
+    assert r["result"] == "PDF_ALTERED", r
+    assert r["document"]["family_name"] == "Doe"  # the signed payload still reads back
+
+
+def test_credential_less_pdf_message_is_plain_language(client):
+    """A real holder opening/re-saving the PDF in another app (Canva, print-to-PDF) drops the embedded
+    signature. The result is MALFORMED, but the message must be plain and not leak 'credential.jws' jargon."""
+    w = PdfWriter()
+    w.add_blank_page(595, 842)
+    b = io.BytesIO()
+    w.write(b)
+    r = _verify_pdf(client, b.getvalue())
+    assert r["result"] == "MALFORMED", r
+    msg = r.get("message", "")
+    assert "credential.jws" not in msg.lower()
+    assert "signature" in msg.lower()
+    assert "rename" in msg.lower() or "original" in msg.lower()
+
+
 def test_not_yet_valid_expired_and_revoked_states(client, ctx, clock, pdf, officer, issued):
     ex = extract_credential(pdf)
     now = ctx.now()
