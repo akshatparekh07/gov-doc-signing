@@ -532,7 +532,7 @@
   </div>
 </section>
 
-<!-- ============ MY KEYS ============ -->
+<!-- ============ MY ACCOUNT (PASSWORD) ============ -->
 <section id="tab-keys">
   <div class="gate" id="gate-keys">Sign in to continue.</div>
   <div id="body-keys" style="display:none">
@@ -545,32 +545,6 @@
       </div>
       <button id="cpBtn">Change password</button>
       <div id="cpMsg" class="msg"></div>
-    </div>
-    <div class="card">
-      <h2>Generate a key pair</h2>
-      <p class="hint">The private key is shown once.</p>
-      <div class="grid">
-        <div><label for="mkAlgo">Algorithm</label><select id="mkAlgo"><option value="ed25519">Ed25519</option><option value="p256">P-256</option></select></div>
-        <div><label for="mkLabel">Label</label><input id="mkLabel" maxlength="64" placeholder="e.g. My laptop"></div>
-        <div><label for="mkPass">Passphrase</label><input id="mkPass" type="password" autocomplete="new-password" placeholder="12+ characters"></div>
-      </div>
-      <button id="mkGen">Generate</button>
-      <div id="mkMsg" class="msg"></div>
-      <div id="mkPriv" class="secret" style="display:none"></div>
-    </div>
-    <div class="card">
-      <h2>Add a public key</h2>
-      <label for="rgLabel">Label</label><input id="rgLabel" maxlength="64" placeholder="e.g. Work key">
-      <label for="rgPem">Public key (PEM)</label>
-      <textarea id="rgPem" rows="5" placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
-      <button id="rgBtn">Add key</button>
-      <div id="rgMsg" class="msg"></div>
-    </div>
-    <div class="card">
-      <h2>My keys</h2>
-      <button id="mkList" class="sec">Refresh</button>
-      <div id="mkTable" style="overflow:auto"></div>
-      <div id="mkListMsg" class="msg"></div>
     </div>
   </div>
 </section>

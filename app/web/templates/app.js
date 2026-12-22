@@ -119,24 +119,23 @@ async function tickHelper(){
 setInterval(tickHelper,1000);
 
 /* ---------- tabs + role gating ---------- */
-const TABS=[['login','Sign in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','My keys'],['verify','Verify']];
+const TABS=[['login','Sign in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','Password'],['verify','Verify']];
 function showTab(id){ for(const [t] of TABS){ $('tab-'+t).classList.toggle('on',t===id); }
   [...$('tabs').children].forEach((b,i)=>{ const on=TABS[i][0]===id; b.classList.toggle('on',on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   if(id!=='verify'&&typeof camStop==='function'&&camStream) camStop('');
   if(id==='holder'&&S.role==='holder') loadMyDocs();
-  if(id==='admin'&&S.role==='admin'){ loadKeyList(); loadUsers(); loadSigningKeys(); }
-  if(id==='keys'&&S.role) loadMyKeys(); }
+  if(id==='admin'&&S.role==='admin'){ loadKeyList(); loadUsers(); loadSigningKeys(); } }
 TABS.forEach(([id,label])=>$('tabs').append(h('button',{onclick:()=>showTab(id)},h('span',{class:'ic'},label[0]),label)));
 const QUICK={
   none:{t:'Welcome',d:'',acts:[
     ['V','Verify a document','PDF, QR or camera','verify',null],['H','My documents','Sign in or activate','holder',null]]},
   admin:{t:'Admin',d:'',acts:[
     ['A','Create an account','New admin or officer','admin','Create an admin or officer account'],['R','Signing key','Rotate the issuing key','admin','Rotate the issuing signing key'],
-    ['T','Audit trail','Search the log','admin','Audit trail'],['K','My keys','Password and keys','keys',null]]},
+    ['T','Audit trail','Search the log','admin','Audit trail'],['K','Password','Change your password','keys',null]]},
   officer:{t:'Officer',d:'',acts:[
-    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','My keys','Password and keys','keys',null]]},
+    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','Password','Change your password','keys',null]]},
   holder:{t:'My documents',d:'',acts:[
-    ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','My keys','Password and keys','keys',null]]}};
+    ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','Password','Change your password','keys',null]]}};
 function goTo(tab,heading){ showTab(tab);
   setTimeout(()=>{ let el=null; if(heading){ el=[...document.querySelectorAll('#tab-'+tab+' h2')].find(x=>x.textContent.includes(heading)); el=el&&el.closest('.card'); }
     (el||$('tab-'+tab)).scrollIntoView({behavior:'smooth',block:'start'}); if(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },60); }
@@ -385,40 +384,6 @@ $('reissueBtn').onclick=async()=>{
   addAll(box,r.body.secret_key_sent_to?h('div',{},'A new secret key was texted to '+r.body.secret_key_sent_to+'. It is not shown here.'):
     h('div',{},h('b',{},'New activation code (shown once): '),h('span',{class:'mono'},r.body.activation_code),copyBtn(r.body.activation_code)),
     null);
-};
-
-/* ---------- my keys (any role) ---------- */
-async function loadMyKeys(){
-  hideMsg('mkListMsg'); const box=$('mkTable'); clear(box);
-  const r=await api('/api/v1/me/keys'); if(!r.ok){ setMsg('mkListMsg','err',errText(r.body)); return; }
-  if(!r.body.keys.length){ box.append(h('div',{class:'empty'},'You have no keys yet. Make one above.')); return; }
-  box.append(h('table',{},h('thead',{},h('tr',{},['label','type','how','fingerprint (SHA-256)','status',''].map(c=>h('th',{},c)))),
-    h('tbody',{},r.body.keys.map(k=>h('tr',{},
-      h('td',{},k.label),h('td',{},k.algorithm),h('td',{},k.origin),h('td',{class:'mono'},k.fingerprint),
-      h('td',{},k.revoked_at?'revoked '+k.revoked_at:'active'),
-      h('td',{class:'row-actions'},k.revoked_at?null:h('button',{class:'danger',onclick:async()=>{
-        if(!confirm('Revoke key "'+k.label+'"?')) return;
-        const x=await api('/api/v1/me/keys/'+encodeURIComponent(k.key_id)+'/revoke',{method:'POST'});
-        if(x.ok) loadMyKeys(); else setMsg('mkListMsg','err',errText(x.body)); }},'Revoke')))))));
-}
-$('mkList').onclick=loadMyKeys;
-$('mkGen').onclick=async()=>{
-  hideMsg('mkMsg'); const box=$('mkPriv'); box.style.display='none';
-  const r=await jsonPost('/api/v1/me/keys/generate',{algorithm:$('mkAlgo').value,label:$('mkLabel').value.trim(),passphrase:$('mkPass').value});
-  if(!r.ok){ setMsg('mkMsg','err',errText(r.body)); return; }
-  $('mkPass').value=''; setMsg('mkMsg','ok','Key created. Save the private key now: it is not shown again.');
-  clear(box); box.style.display='';
-  const ta=h('textarea',{rows:'8',readonly:'readonly'}); ta.value=r.body.private_key_encrypted_pem;
-  box.append(h('b',{},'Encrypted private key (shown once)'),ta,
-    h('button',{class:'sec',onclick:()=>saveBlob(new Blob([ta.value],{type:'application/x-pem-file'}),'my-private-key.pem')},'Download my-private-key.pem'),
-    copyBtn(ta.value), h('div',{class:'hint mono'},'Fingerprint: '+r.body.fingerprint));
-  loadMyKeys();
-};
-$('rgBtn').onclick=async()=>{
-  hideMsg('rgMsg');
-  const r=await jsonPost('/api/v1/me/keys',{label:$('rgLabel').value.trim(),public_key_pem:$('rgPem').value.trim()});
-  if(!r.ok){ setMsg('rgMsg','err',errText(r.body)); return; }
-  setMsg('rgMsg','ok','Registered. Fingerprint '+r.body.fingerprint); $('rgPem').value=''; loadMyKeys();
 };
 
 /* ---------- officer ---------- */
