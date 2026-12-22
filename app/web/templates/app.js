@@ -54,7 +54,7 @@ const NICE={doc_id:'Document id',doc_type:'Type',licence_number:'Document number
   age_over_18:'Over 18',holder_id:'Holder id',status:'Status',qr_version:'QR version',vault_pdf:'Stored file',issued_by:'Issued by',age_over_19:'Over 19',age_over_21:'Over 21',age_years:'Age'};
 function niceKey(k){ const last=k.split('.').pop(); return NICE[last]||(last.charAt(0).toUpperCase()+last.slice(1).replace(/_/g,' ')); }
 function niceVal(k,v){ if(v===true) return 'Yes'; if(v===false) return 'No'; if(v==null) return '-'; if(Array.isArray(v)) return v.join(', ');
-  if(k.endsWith('doc_type')) return DOC_NAMES[v]||v; if(k==='status') return String(v).charAt(0)+String(v).slice(1).toLowerCase(); if(/(_at|_date)$/.test(k)&&/^\d{4}-\d\d-\d\d/.test(v)) return fmtDate(v); if(k.endsWith('tsa')&&v==='Dev TSA') return 'Akshat TSA'; return String(v); }
+  if(k.endsWith('doc_type')) return DOC_NAMES[v]||v; if(k==='status') return String(v).charAt(0)+String(v).slice(1).toLowerCase(); if(/(_at|_date)$/.test(k)&&/^\d{4}-\d\d-\d\d/.test(v)) return fmtDate(v); if((k.endsWith('tsa')||k.endsWith('timestamp_authority'))&&/dev\s*tsa|dev timestamp authority/i.test(String(v))) return 'Akshat TSA'; return String(v); }
 function kvNice(obj){ const dl=h('dl',{class:'kvn'});
   (function walk(o,p){ for(const [k,v] of Object.entries(o)){ if(v&&typeof v==='object'&&!Array.isArray(v)) walk(v,p+k+'.');
     else { const full=p+k; dl.append(h('dt',{},niceKey(full)),h('dd',{class:/(^|\.)(doc_id|kid|holder_id|key_id)$/.test(full)?'mono':''},niceVal(full,v))); } } })(obj,'');
