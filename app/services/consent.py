@@ -25,12 +25,13 @@ PUBLIC_REQUESTER = "public-verify-link"
 # Set only while an officer's confirmed request is being answered; the verifier then returns everything.
 FULL_DISCLOSURE: ContextVar[bool] = ContextVar("full_disclosure", default=False)
 
-# What a roadside verifier sees without the holder's consent. The current policy makes every printed field
-# public (including the home address), so nothing is redacted and redact() marks the result "full". The set
-# and redact() are kept so a stricter policy can drop fields later and re-enable the consent reveal.
-BASIC_KEYS = {"doc_id", "doc_type", "licence_number", "passport_number", "id_number", "card_number", "family_name",
-              "given_names", "date_of_birth", "sex", "height_cm", "eye_colour", "conditions", "nationality",
-              "place_of_birth", "region", "address", "licence_classes", "issue_date", "expiry_date", "photo"}
+# What a roadside verifier sees on scan, without the holder's consent: enough to match the person to the
+# document (photo, name, number, classes, expiry). Everything else — date of birth, sex, height, eye colour,
+# home address, conditions, issue date — is dropped by redact() and shown only after the holder reads out a
+# one-time code. doc_id and doc_type are structural, not personal, and are kept so the page can render.
+BASIC_KEYS = {"doc_id", "doc_type", "photo", "family_name", "given_names",
+              "licence_number", "passport_number", "id_number", "card_number",
+              "licence_classes", "expiry_date"}
 
 
 def mask_phone(phone: str) -> str:

@@ -123,10 +123,10 @@ def _consent_card(token: str, consent=None) -> str:
                 f'{err}<button class=btn type=submit>Show details</button></form>')
     err = f'<p class=err>{_e(consent[1])}</p>' if state == "error" and len(consent) > 1 and consent[1] else ""
     return (f'<form class=card method=post action="/v/{t}/reveal/request">'
-            "<h2>Home address hidden</h2>"
-            "<p>The holder&#39;s home address is shown only after they agree, with a "
-            f"one-time code sent to their phone.</p>{err}"
-            "<button class=btn type=submit>See private details</button></form>")
+            "<h2>More details hidden</h2>"
+            "<p>Date of birth, sex, height, eye colour, home address and conditions are shown only after the "
+            f"holder agrees, with a one-time code sent to their phone.</p>{err}"
+            "<button class=btn type=submit>See all details</button></form>")
 
 
 def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool = True, consent=None) -> str:
@@ -175,8 +175,8 @@ def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool =
                    f'<div class=num>{_e(num)}</div></div></div><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
     if (consent[0] if consent else None) == "granted" and d:
-        out.append("<div class=card><h2>Private details</h2><p><small>Shown once, with the holder&#39;s "
-                   "consent.</small></p></div>")
+        out.append("<div class=card><h2>All details shown</h2><p><small>The holder agreed with a one-time "
+                   "code. Their full details are shown above, this once.</small></p></div>")
     elif v.get("disclosure") == "basic" and d:
         out.append(_consent_card(token, consent))
     bad = [i for i in (v.get("integrity") or []) if i.get("status") == "changed"]
