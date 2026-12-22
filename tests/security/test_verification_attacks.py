@@ -295,6 +295,17 @@ def test_credential_less_pdf_message_is_plain_language(client):
     assert "original" in msg.lower()  # tells them to upload the original PDF
 
 
+def test_unreadable_qr_message_is_plain_language(client):
+    """A damaged/altered or unreadable QR comes back MALFORMED with plain wording -- no 'eyJ', 'QR data' or
+    'signed text' jargon -- and points the user at the real licence."""
+    r = client.post("/api/v1/verify/qr", json={"jws": "this is not a real gov-doc code"}).json()
+    assert r["result"] == "MALFORMED", r
+    msg = r.get("message", "")
+    for jargon in ("eyj", "qr data", "signed text", "credential", "jws"):
+        assert jargon not in msg.lower(), msg
+    assert "gov-doc" in msg.lower()
+
+
 def test_not_yet_valid_expired_and_revoked_states(client, ctx, clock, pdf, officer, issued):
     ex = extract_credential(pdf)
     now = ctx.now()

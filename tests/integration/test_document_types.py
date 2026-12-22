@@ -116,9 +116,10 @@ def test_files_in_the_wrong_box_and_messy_pasted_text_still_verify(client, offic
     import base64
     std = base64.b64encode(codec_decode(client, png)).decode()
     assert client.post("/api/v1/verify/qr", json={"qr_base64": std}).json()["result"] in ("VALID", "VALID_WITH_WARNINGS")
-    # junk gives a helpful message, not a crash
+    # junk gives a helpful, plain-language message, not a crash or jargon
     j = client.post("/api/v1/verify/qr", json={"qr_base64": "not a credential"}).json()
-    assert j["result"] == "MALFORMED" and "paste the signed text" in j["message"]
+    assert j["result"] == "MALFORMED"
+    assert "gov-doc" in j["message"].lower() and "eyj" not in j["message"].lower()
 
 
 def codec_decode(client, png):

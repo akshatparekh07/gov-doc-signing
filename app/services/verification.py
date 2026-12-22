@@ -49,6 +49,23 @@ def _friendly_pdf_error(detail: str) -> str:
     return detail
 
 
+# Shown when a QR code / pasted code can't be read or isn't a Gov-Doc code at all (not when a genuine code was
+# edited -- that still goes through the checks and comes back as altered / not genuine).
+UNREADABLE_QR_MESSAGE = (
+    "This code can't be read. It may have been changed, or it isn't a genuine Gov-Doc code. Please scan the "
+    "QR code on the licence again, or upload the original licence PDF.")
+
+
+def _friendly_qr_image_error(detail: str) -> str:
+    d = (detail or "").lower()
+    if "too large" in d:
+        return "That image is too large. Please upload a smaller, clear photo of the QR code."
+    if "no qr" in d or "not a readable image" in d:
+        return ("We couldn't find a QR code in that image. Please upload a clear photo of the QR code on the "
+                "licence, or the original licence PDF.")
+    return UNREADABLE_QR_MESSAGE
+
+
 class _Stop(Exception):
     def __init__(self, result: str, check: str, message: str):
         self.result, self.check, self.message = result, check, message
@@ -94,8 +111,7 @@ class VerificationService:
         except (codec.QRFormatError, ValueError, UnicodeError):
             return self._response(
                 "MALFORMED", {"format": "fail"}, [],
-                message="unreadable QR content: paste the signed text (it starts with eyJ) or the QR data, "
-                        "or upload the PDF / QR image instead")
+                message=UNREADABLE_QR_MESSAGE)
         return self._run(token, tst=None, photo=None, pdf=None, mode="qr")
 
     @staticmethod
@@ -120,11 +136,12 @@ class VerificationService:
 
     def verify_qr_image(self, image: bytes) -> dict:
         if len(image) > MAX_IMAGE:
-            return self._response("MALFORMED", {"format": "fail"}, [], message="image too large")
+            return self._response("MALFORMED", {"format": "fail"}, [],
+                                  message=_friendly_qr_image_error("image too large"))
         try:
             cands = codec.decode_qr_image(image)
         except codec.QRFormatError as e:
-            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+            return self._response("MALFORMED", {"format": "fail"}, [], message=_friendly_qr_image_error(str(e)))
         from app.services import verifylink
         for c in cands:
             link = verifylink.token_from_url(c.decode("utf-8", "ignore"))
@@ -145,7 +162,7 @@ class VerificationService:
                 continue
             if txt.count(".") == 2:
                 return self._run(txt, tst=None, photo=None, pdf=None, mode="qr")
-        return self._response("MALFORMED", {"format": "fail"}, [], message="QR code is not a gov-doc credential")
+        return self._response("MALFORMED", {"format": "fail"}, [], message=UNREADABLE_QR_MESSAGE)
 
     # --- core ---------------------------------------------------------------------
     def _run(self, token: str, *, tst: bytes | None, photo: bytes | None, pdf: bytes | None,
