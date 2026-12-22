@@ -13,12 +13,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 
 from app.api.deps import get_ctx, limiter
+from app.core.errors import ApiError
 from app.services import verifylink
 
 router = APIRouter(include_in_schema=False)
 
 PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
-            "base-uri 'none'; form-action 'none'")
+            "base-uri 'none'; form-action 'self'")  # form-action 'self': the consent (holder-code) forms post here
 HDR = {"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
        "Referrer-Policy": "no-referrer"}
 TITLES = {"DRIVERS_LICENCE": "Driver's licence", "PASSPORT": "Passport", "NATIONAL_ID": "National ID card",
@@ -70,8 +71,11 @@ ul{list-style:none;padding:0;margin:0}li{padding:.45rem 0;border-bottom:1px soli
 details summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;list-style:none;justify-content:space-between}
 details summary::-webkit-details-marker{display:none}
 details summary::after{content:"+";font-size:1.3rem;color:var(--mu)}details[open] summary::after{content:"\\2212"}
-a.btn{display:block;text-align:center;background:linear-gradient(135deg,#0f766e,#0b3b5c);color:#fff;text-decoration:none;border-radius:14px;padding:15px;font-weight:700;margin-bottom:12px;box-shadow:0 12px 24px -12px rgba(15,118,110,.8)}
-a.btn.sec{background:transparent;color:var(--br);border:2px solid var(--br)}
+a.btn,button.btn{display:block;width:100%;text-align:center;background:linear-gradient(135deg,#0f766e,#0b3b5c);color:#fff;text-decoration:none;border:0;border-radius:14px;padding:15px;font-size:1rem;font-weight:700;margin-bottom:0;cursor:pointer;box-shadow:0 12px 24px -12px rgba(15,118,110,.8)}
+a.btn.sec,button.btn.sec{background:transparent;color:var(--br);border:2px solid var(--br)}
+a.btn{margin-bottom:12px}
+input.code{display:block;width:100%;font:1.25rem/1 ui-monospace,Menlo,monospace;letter-spacing:.3em;text-align:center;padding:14px;margin:.2rem 0 .8rem;border:1px solid var(--ln);border-radius:12px;background:var(--bg);color:var(--tx)}
+.err{color:var(--bd);font-weight:600;margin:.1rem 0 .6rem}
 small{color:var(--mu)}
 """
 LOGO = ('<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">'
@@ -101,7 +105,31 @@ def _date(v) -> str:
     return _e(str(v or "")[:10])
 
 
-def render_result(v: dict, token: str, home_link: bool = True) -> str:
+def _consent_card(token: str, consent=None) -> str:
+    """The holder-consent area shown under the redacted (basic) view: offer -> enter code -> (full details)."""
+    t = _e(token)
+    state = consent[0] if consent else "offer"
+    if state in ("sent", "codeerr"):
+        cid = _e(consent[1])
+        sent_to = _e(consent[2]) if len(consent) > 2 and consent[2] else ""
+        err = f'<p class=err>{_e(consent[3])}</p>' if state == "codeerr" and len(consent) > 3 and consent[3] else ""
+        where = f" ending {sent_to}" if sent_to else ""
+        return (f'<form class=card method=post action="/v/{t}/reveal/confirm">'
+                "<h2>Enter the holder&#39;s code</h2>"
+                f"<p>A one-time code was sent to the holder&#39;s phone{where}. Ask them to read it to you.</p>"
+                f'<input type=hidden name=challenge_id value="{cid}">'
+                '<input class=code name=code inputmode=numeric autocomplete=one-time-code maxlength=6 '
+                'pattern="[0-9]{6}" placeholder="6-digit code" aria-label="6-digit code" required>'
+                f'{err}<button class=btn type=submit>Show details</button></form>')
+    err = f'<p class=err>{_e(consent[1])}</p>' if state == "error" and len(consent) > 1 and consent[1] else ""
+    return (f'<form class=card method=post action="/v/{t}/reveal/request">'
+            "<h2>Private details hidden</h2>"
+            "<p>Date of birth and other private details are shown only after the holder agrees with a "
+            f"one-time code sent to their phone.</p>{err}"
+            "<button class=btn type=submit>See private details</button></form>")
+
+
+def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool = True, consent=None) -> str:
     res = v.get("result", "MALFORMED")
     cls, title, text = VERDICT.get(res, VERDICT["MALFORMED"])
     if any(w.get("code") == "PDF_MODIFIED" for w in (v.get("warnings") or [])):
@@ -112,11 +140,10 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
     d = v.get("document") or {}
     out = [f'<div class="verdict {cls}" role=status><div class=ic aria-hidden=true><span>{icon}</span></div>'
            f'<div><h1>{_e(title)}</h1><p>{_e(text)}</p></div></div>']
-    if d and v.get("disclosure") != "basic":
-        # The signed PDF carries every printed field (date of birth, address, photo...). When the result is
-        # redacted to the basic roadside view (consent mode), the full file is private, so it is NOT offered
-        # here: the holder downloads their own copy after signing in, and an officer sees the full details
-        # only after the holder agrees with a one-time consent code.
+    if d and allow_pdf:
+        # The raw PDF is offered only in legacy "open" disclosure mode. In consent mode the full file is never
+        # served from the public link (allow_pdf is False): private details are revealed on this page, field by
+        # field, only after the holder agrees with a one-time code.
         out.append(f'<a class=btn href="/v/{_e(token)}/pdf">Open the signed PDF</a>')
     if d:
         num = next((d[k] for k in NUMBER_KEYS if k in d), "")
@@ -137,9 +164,11 @@ def render_result(v: dict, token: str, home_link: bool = True) -> str:
                    f'</div><div class=nm>{_e(d.get("given_names"))} {_e(d.get("family_name"))}</div>'
                    f'<div class=num>{_e(num)}</div></div></div><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
-    if v.get("disclosure") == "basic" and d:
-        out.append("<div class=card><h2>Private details hidden</h2><p>Date of birth, address and other private details are "
-                   "shown only to an officer, and only after the holder agrees with a one-time code.</p></div>")
+    if (consent[0] if consent else None) == "granted" and d:
+        out.append("<div class=card><h2>Private details</h2><p><small>Shown once, with the holder&#39;s "
+                   "consent.</small></p></div>")
+    elif v.get("disclosure") == "basic" and d:
+        out.append(_consent_card(token, consent))
     bad = [i for i in (v.get("integrity") or []) if i.get("status") == "changed"]
     if bad:
         items = []
@@ -167,7 +196,60 @@ async def check_link(request: Request, token: str, ctx=Depends(get_ctx)):
     if v.get("message") == "this verification link is not valid":
         return _page("<div class=card><span class='badge bad'>NOT FOUND</span><p>This verification link is not "
                      "valid.</p></div>", 404)
-    return _page(render_result(v, token, home_link=not ctx.settings.lan_public_only))
+    allow_pdf = ctx.settings.disclosure_mode != "consent"
+    return _page(render_result(v, token, home_link=not ctx.settings.lan_public_only, allow_pdf=allow_pdf))
+
+
+def _link_not_valid() -> HTMLResponse:
+    return _page("<div class=card><span class='badge bad'>NOT FOUND</span><p>This verification link is not "
+                 "valid.</p></div>", 404)
+
+
+@router.post("/v/{token}/reveal/request")
+@limiter.limit("10/minute")
+async def reveal_request(request: Request, token: str, ctx=Depends(get_ctx)):
+    """Holder-consent step 1 (from the public QR page): send a one-time code to the holder's phone."""
+    v = await run_in_threadpool(ctx.verification.verify_link_token, token)
+    if v.get("message") == "this verification link is not valid":
+        return _link_not_valid()
+    allow_pdf = ctx.settings.disclosure_mode != "consent"
+    home = not ctx.settings.lan_public_only
+    if v.get("disclosure") != "basic":  # nothing hidden to reveal (e.g. legacy open mode)
+        return _page(render_result(v, token, home_link=home, allow_pdf=allow_pdf))
+    doc_id = verifylink.parse_token(ctx.settings.vault_key, token)
+    ip = request.client.host if request.client else None
+    try:
+        res = await run_in_threadpool(ctx.consent.request_public, doc_id, request.state.request_id, ip)
+    except ApiError as e:
+        msg = e.detail or "Could not send a code right now. Please try again."
+        return _page(render_result(v, token, home_link=home, allow_pdf=allow_pdf, consent=("error", msg)))
+    return _page(render_result(v, token, home_link=home, allow_pdf=allow_pdf,
+                               consent=("sent", res["challenge_id"], res["sent_to"], None)))
+
+
+@router.post("/v/{token}/reveal/confirm")
+@limiter.limit("10/minute")
+async def reveal_confirm(request: Request, token: str, ctx=Depends(get_ctx)):
+    """Holder-consent step 2: check the holder's code and, on success, reveal the full details on the page."""
+    form = await request.form()
+    challenge_id = str(form.get("challenge_id") or "")
+    code = str(form.get("code") or "").strip()
+    v = await run_in_threadpool(ctx.verification.verify_link_token, token)
+    if v.get("message") == "this verification link is not valid":
+        return _link_not_valid()
+    allow_pdf = ctx.settings.disclosure_mode != "consent"
+    home = not ctx.settings.lan_public_only
+    doc_id = verifylink.parse_token(ctx.settings.vault_key, token)
+    ip = request.client.host if request.client else None
+    try:
+        full = await run_in_threadpool(ctx.consent.confirm_public, doc_id, challenge_id, code,
+                                       request.state.request_id, ip)
+    except ApiError as e:
+        msg = ("That code isn't right, or it has expired. Ask the holder to read you the current code."
+               if e.status == 401 else (e.detail or "Could not check that code. Please try again."))
+        return _page(render_result(v, token, home_link=home, allow_pdf=allow_pdf,
+                                   consent=("codeerr", challenge_id, "", msg)))
+    return _page(render_result(full, token, home_link=home, allow_pdf=allow_pdf, consent=("granted",)))
 
 
 @router.get("/v/{token}/pdf")
