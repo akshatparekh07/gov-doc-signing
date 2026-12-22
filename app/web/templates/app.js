@@ -565,6 +565,9 @@ function showBigQr(src){
   const close=()=>{ ov.remove(); document.removeEventListener('keydown',esc); }; const esc=e=>{ if(e.key==='Escape') close(); };
   ov.onclick=close; document.addEventListener('keydown',esc); document.body.append(ov);
 }
+/* close any open document "More" menu when clicking outside it, or on Escape */
+document.addEventListener('click',e=>{ document.querySelectorAll('details.idmore[open]').forEach(d=>{ if(!d.contains(e.target)) d.open=false; }); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') document.querySelectorAll('details.idmore[open]').forEach(d=>{ d.open=false; }); });
 let _jsqr=null;
 function needJsQR(){ if(window.jsQR) return Promise.resolve(); if(!_jsqr) _jsqr=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='/ui/jsqr.js'; s.onload=ok; s.onerror=()=>{ _jsqr=null; no(new Error('Could not load the QR reader.')); }; document.head.append(s); }); return _jsqr; }
 function b64u(bytes){ let s=''; for(const b of bytes) s+=String.fromCharCode(b); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
