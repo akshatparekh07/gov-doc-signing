@@ -747,11 +747,14 @@ async function vfile(inputId){
   const f=$(inputId).files[0]; if(!f){ $('vresult').replaceChildren(h('div',{class:'msg err'},'Choose a file first.')); return; }
   const head=new Uint8Array(await f.slice(0,8).arrayBuffer()); const isPdf=String.fromCharCode(...head.slice(0,5))==='%PDF-';
   if(isPdf){ const fd=new FormData(); fd.append('file',f); renderVerify(await api('/api/v1/verify/pdf',{method:'POST',body:fd})); return; }
-  try{
-    const c=await decodeImageFile(f);
-    if(c){ renderVerify(await jsonPost('/api/v1/verify/qr',qrBody(c))); return; }
-  }catch(e){ /* not an image the browser can open: let the server try */ }
-  const fd=new FormData(); fd.append('image',f); renderVerify(await api('/api/v1/verify/qr',{method:'POST',body:fd}));
+  // Send the picture to the server so it can read the code AND check its appearance (e.g. a recoloured QR).
+  // Fall back to reading it in the browser only if the server cannot decode the image (some photos/screenshots).
+  const fd=new FormData(); fd.append('image',f);
+  let v=await api('/api/v1/verify/qr',{method:'POST',body:fd});
+  if(!v.ok || (v.body&&v.body.result==='MALFORMED')){
+    try{ const c=await decodeImageFile(f); if(c){ v=await jsonPost('/api/v1/verify/qr',qrBody(c)); } }catch(e){ /* leave the server's result */ }
+  }
+  renderVerify(v);
 }
 $('vPdfBtn').onclick=()=>vfile('vpdf');
 $('vQrBtn').onclick=()=>vfile('vqr');
