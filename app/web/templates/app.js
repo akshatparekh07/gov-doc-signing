@@ -54,7 +54,7 @@ const NICE={doc_id:'Document id',doc_type:'Type',licence_number:'Document number
   age_over_18:'Over 18',holder_id:'Holder id',status:'Status',qr_version:'QR version',vault_pdf:'Stored file',issued_by:'Issued by',age_over_19:'Over 19',age_over_21:'Over 21',age_years:'Age'};
 function niceKey(k){ const last=k.split('.').pop(); return NICE[last]||(last.charAt(0).toUpperCase()+last.slice(1).replace(/_/g,' ')); }
 function niceVal(k,v){ if(v===true) return 'Yes'; if(v===false) return 'No'; if(v==null) return '-'; if(Array.isArray(v)) return v.join(', ');
-  if(k.endsWith('doc_type')) return DOC_NAMES[v]||v; if(k==='status') return String(v).charAt(0)+String(v).slice(1).toLowerCase(); if(/(_at|_date)$/.test(k)&&/^\d{4}-\d\d-\d\d/.test(v)) return fmtDate(v); return String(v); }
+  if(k.endsWith('doc_type')) return DOC_NAMES[v]||v; if(k==='status') return String(v).charAt(0)+String(v).slice(1).toLowerCase(); if(/(_at|_date)$/.test(k)&&/^\d{4}-\d\d-\d\d/.test(v)) return fmtDate(v); if((k.endsWith('tsa')||k.endsWith('timestamp_authority'))&&/dev\s*tsa|dev timestamp authority/i.test(String(v))) return 'Akshat TSA'; return String(v); }
 function kvNice(obj){ const dl=h('dl',{class:'kvn'});
   (function walk(o,p){ for(const [k,v] of Object.entries(o)){ if(v&&typeof v==='object'&&!Array.isArray(v)) walk(v,p+k+'.');
     else { const full=p+k; dl.append(h('dt',{},niceKey(full)),h('dd',{class:/(^|\.)(doc_id|kid|holder_id|key_id)$/.test(full)?'mono':''},niceVal(full,v))); } } })(obj,'');
@@ -119,24 +119,23 @@ async function tickHelper(){
 setInterval(tickHelper,1000);
 
 /* ---------- tabs + role gating ---------- */
-const TABS=[['login','Sign in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','My keys'],['verify','Verify']];
+const TABS=[['login','Sign in'],['admin','Admin'],['officer','Officer'],['holder','Holder'],['keys','Password'],['verify','Verify']];
 function showTab(id){ for(const [t] of TABS){ $('tab-'+t).classList.toggle('on',t===id); }
   [...$('tabs').children].forEach((b,i)=>{ const on=TABS[i][0]===id; b.classList.toggle('on',on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   if(id!=='verify'&&typeof camStop==='function'&&camStream) camStop('');
   if(id==='holder'&&S.role==='holder') loadMyDocs();
-  if(id==='admin'&&S.role==='admin'){ loadKeyList(); loadUsers(); loadSigningKeys(); }
-  if(id==='keys'&&S.role) loadMyKeys(); }
+  if(id==='admin'&&S.role==='admin'){ loadKeyList(); loadUsers(); loadSigningKeys(); } }
 TABS.forEach(([id,label])=>$('tabs').append(h('button',{onclick:()=>showTab(id)},h('span',{class:'ic'},label[0]),label)));
 const QUICK={
   none:{t:'Welcome',d:'',acts:[
     ['V','Verify a document','PDF, QR or camera','verify',null],['H','My documents','Sign in or activate','holder',null]]},
   admin:{t:'Admin',d:'',acts:[
     ['A','Create an account','New admin or officer','admin','Create an admin or officer account'],['R','Signing key','Rotate the issuing key','admin','Rotate the issuing signing key'],
-    ['T','Audit trail','Search the log','admin','Audit trail'],['K','My keys','Password and keys','keys',null]]},
+    ['T','Audit trail','Search the log','admin','Audit trail'],['K','Password','Change your password','keys',null]]},
   officer:{t:'Officer',d:'',acts:[
-    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','My keys','Password and keys','keys',null]]},
+    ['I','Issue a document','New signed document','officer',null],['F','Find a document','Look up or revoke','officer','Find a document'],['K','Password','Change your password','keys',null]]},
   holder:{t:'My documents',d:'',acts:[
-    ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','My keys','Password and keys','keys',null]]}};
+    ['D','My documents','Download or share','holder','My documents'],['V','Verify','Check a document','verify',null],['K','Password','Change your password','keys',null]]}};
 function goTo(tab,heading){ showTab(tab);
   setTimeout(()=>{ let el=null; if(heading){ el=[...document.querySelectorAll('#tab-'+tab+' h2')].find(x=>x.textContent.includes(heading)); el=el&&el.closest('.card'); }
     (el||$('tab-'+tab)).scrollIntoView({behavior:'smooth',block:'start'}); if(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },60); }
@@ -387,45 +386,12 @@ $('reissueBtn').onclick=async()=>{
     null);
 };
 
-/* ---------- my keys (any role) ---------- */
-async function loadMyKeys(){
-  hideMsg('mkListMsg'); const box=$('mkTable'); clear(box);
-  const r=await api('/api/v1/me/keys'); if(!r.ok){ setMsg('mkListMsg','err',errText(r.body)); return; }
-  if(!r.body.keys.length){ box.append(h('div',{class:'empty'},'You have no keys yet. Make one above.')); return; }
-  box.append(h('table',{},h('thead',{},h('tr',{},['label','type','how','fingerprint (SHA-256)','status',''].map(c=>h('th',{},c)))),
-    h('tbody',{},r.body.keys.map(k=>h('tr',{},
-      h('td',{},k.label),h('td',{},k.algorithm),h('td',{},k.origin),h('td',{class:'mono'},k.fingerprint),
-      h('td',{},k.revoked_at?'revoked '+k.revoked_at:'active'),
-      h('td',{class:'row-actions'},k.revoked_at?null:h('button',{class:'danger',onclick:async()=>{
-        if(!confirm('Revoke key "'+k.label+'"?')) return;
-        const x=await api('/api/v1/me/keys/'+encodeURIComponent(k.key_id)+'/revoke',{method:'POST'});
-        if(x.ok) loadMyKeys(); else setMsg('mkListMsg','err',errText(x.body)); }},'Revoke')))))));
-}
-$('mkList').onclick=loadMyKeys;
-$('mkGen').onclick=async()=>{
-  hideMsg('mkMsg'); const box=$('mkPriv'); box.style.display='none';
-  const r=await jsonPost('/api/v1/me/keys/generate',{algorithm:$('mkAlgo').value,label:$('mkLabel').value.trim(),passphrase:$('mkPass').value});
-  if(!r.ok){ setMsg('mkMsg','err',errText(r.body)); return; }
-  $('mkPass').value=''; setMsg('mkMsg','ok','Key created. Save the private key now: it is not shown again.');
-  clear(box); box.style.display='';
-  const ta=h('textarea',{rows:'8',readonly:'readonly'}); ta.value=r.body.private_key_encrypted_pem;
-  box.append(h('b',{},'Encrypted private key (shown once)'),ta,
-    h('button',{class:'sec',onclick:()=>saveBlob(new Blob([ta.value],{type:'application/x-pem-file'}),'my-private-key.pem')},'Download my-private-key.pem'),
-    copyBtn(ta.value), h('div',{class:'hint mono'},'Fingerprint: '+r.body.fingerprint));
-  loadMyKeys();
-};
-$('rgBtn').onclick=async()=>{
-  hideMsg('rgMsg');
-  const r=await jsonPost('/api/v1/me/keys',{label:$('rgLabel').value.trim(),public_key_pem:$('rgPem').value.trim()});
-  if(!r.ok){ setMsg('rgMsg','err',errText(r.body)); return; }
-  setMsg('rgMsg','ok','Registered. Fingerprint '+r.body.fingerprint); $('rgPem').value=''; loadMyKeys();
-};
-
 /* ---------- officer ---------- */
 ['BLK','BLU','BRN','GRY','GRN','HAZ','MAR','PNK','DIC','UNK'].forEach(e=>$('eye').append(h('option',{},e)));
 ['CORRECTIVE_LENSES','HEARING_AID','AUTOMATIC_ONLY','DAYLIGHT_ONLY','PROSTHETIC','NONE_SPECIFIED']
   .forEach(c=>$('conds').append(h('label',{},h('input',{type:'checkbox',value:c}),c.replace(/_/g,' ').toLowerCase())));
 const DOC_NAMES={DRIVERS_LICENCE:"Driver's licence",PASSPORT:'Passport',NATIONAL_ID:'National ID card',HEALTH_CARD:'Health card'};
+const REVOKE_REASONS_H={LOST:'Reported lost',STOLEN:'Reported stolen',SUSPENDED:'Suspended by the authority',DATA_ERROR:'Issued with incorrect details',SUPERSEDED:'Replaced by a newer document'};
 function syncDocFields(){ const t=$('dtype').value;
   document.querySelectorAll('#body-officer [data-for]').forEach(el=>{ el.style.display=el.dataset.for.split(' ').includes(t)?'':'none'; }); }
 $('dtype').onchange=syncDocFields; syncDocFields();
@@ -461,28 +427,72 @@ function printSlip(b,data){
 }
 function addIssued(rec){ S.issued.unshift(rec); const sel=$('lkpick'); sel.insertBefore(h('option',{value:rec.doc_id},rec.licence_number+'  '+rec.name),sel.options[1]); }
 $('lkpick').onchange=()=>{ if($('lkpick').value) $('lk').value=$('lkpick').value; };
+/* Plain-language checks for the issuance form, so officers never see raw field keys or 422 text. */
+function validateLicence(data){
+  if(!data.family_name) return 'Please enter the family name.';
+  if(!data.given_names) return 'Please enter the given names.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data.date_of_birth||'')) return 'Please enter the date of birth as YYYY-MM-DD, for example 1998-04-12.';
+  const dob=new Date(data.date_of_birth+'T00:00:00');
+  if(isNaN(dob.getTime())) return 'That date of birth is not a real date. Please check it.';
+  if(dob>new Date()) return 'The date of birth cannot be in the future.';
+  if(!data.licence_classes||!data.licence_classes.length) return 'Please enter at least one licence class, for example G.';
+  if(!data.sex) return 'Please choose the sex (F, M or X).';
+  if(!data.height_cm||data.height_cm<50||data.height_cm>260) return 'Please enter the height in centimetres, between 50 and 260.';
+  if(!data.eye_colour) return 'Please choose the eye colour.';
+  const a=data.address||{};
+  if(!a.street||!a.city||!a.region||!a.postal_code||!a.country) return 'Please fill in the full home address: street, city, region, postal code and country.';
+  return null;
+}
+const FIELD_NAMES={family_name:'family name',given_names:'given names',date_of_birth:'date of birth',licence_classes:'licence classes',sex:'sex',height_cm:'height',eye_colour:'eye colour',conditions:'conditions',street:'street',city:'city',region:'region',postal_code:'postal code',country:'country',address:'home address',photo:'photo',holder_phone:'mobile number',issue_date:'issue date',expiry_date:'expiry date'};
+function friendlyIssueError(body,status){
+  if(status===503) return 'The timestamp service is unavailable, so nothing was issued. Please try again in a moment.';
+  if(body&&body.code==='HOLDER_PHONE_REQUIRED') return "Please enter the holder's mobile number so they can get their sign-in codes, or enter an existing holder id.";
+  // the server reports validation either as an "errors" list or as a single "field: message" string
+  let pairs=[];
+  if(body&&Array.isArray(body.errors))
+    pairs=body.errors.map(e=>[(e.loc||[]).filter(x=>!/^(body|data)$/.test(x)&&!/^\d+$/.test(x)).pop(),String(e.msg||'')]);
+  else if(body&&typeof body.detail==='string'&&body.detail.includes(':')&&!/validation failed/i.test(body.detail))
+    pairs=body.detail.split(';').map(s=>{ const i=s.indexOf(':'); if(i<0) return ['',s.trim()];
+      const head=s.slice(0,i).trim();
+      // only a bare field path (no spaces) is a field name; free-form messages like
+      // "unknown licence class(es): ZZ" are surfaced whole
+      if(!/^[a-z_][\w.]*$/i.test(head)) return ['',s.trim()];
+      return [head.split('.').filter(p=>!/^\d+$/.test(p)).pop(),s.slice(i+1).trim()]; });
+  if(pairs.length){
+    let [field,msg]=pairs[0]; msg=msg.replace(/^Value error,\s*/i,'');
+    const nm=FIELD_NAMES[field]||'details entered';
+    if(/^(issue_date|expiry_date|date_of_birth)$/.test(field)||/valid date|invalid character in year/i.test(msg))
+      return 'Please enter the '+nm+' as YYYY-MM-DD, for example 1998-04-12.';
+    if(/unicode letters|letters, spaces/i.test(msg)) return 'The '+nm+" can only contain letters, spaces, hyphens and apostrophes.";
+    if(/field required/i.test(msg)) return 'Please fill in the '+nm+'.';
+    // a clean human message (e.g. the Canadian postal-code / province rules) is shown as-is
+    if(msg && !/input should|ensure this|string_type|type_error|value_error\.|not a valid/i.test(msg))
+      return msg.charAt(0).toUpperCase()+msg.slice(1).replace(/\.?$/,'.');
+    return 'Please check the '+nm+' and try again.';
+  }
+  if(body&&typeof body.detail==='string'){ const d=body.detail.replace(/^Value error,\s*/i,'');
+    if(d && !/validation failed/i.test(d)) return d.charAt(0).toUpperCase()+d.slice(1).replace(/\.?$/,'.'); }
+  return errText(body);
+}
 $('issueBtn').onclick = async()=>{
   hideMsg('issueMsg'); clear($('issueOut'));
-  const f=samplePhotoBlob||$('photo').files[0]; if(!f){ setMsg('issueMsg','err','Choose a photo or click "Use a sample photo".'); return; }
+  const f=samplePhotoBlob||$('photo').files[0]; if(!f){ setMsg('issueMsg','err','Please choose a photo, or click "Sample photo".'); return; }
   const t=$('dtype').value;
   const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
   const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
+  if($('sex').value) data.sex=$('sex').value;
   if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
-    if(!$('eye').value||!$('hgt').value||!$('sex').value){ setMsg('issueMsg','err','A driver\'s licence needs sex, height and eye colour.'); return; }
     data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
-    const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds; }
-  if(t==='NATIONAL_ID') data.address=addr();
-  if(t==='PASSPORT'){ data.nationality=$('nat').value.trim().toUpperCase(); data.place_of_birth=$('pob').value.trim(); }
-  if(t==='HEALTH_CARD') data.region=$('hreg').value.trim();
-  if(t==='PASSPORT' && !$('sex').value){ setMsg('issueMsg','err','A passport needs the sex field (F, M or X).'); $('issueBtn').disabled=false; return; }
-  if($('sex').value && t!=='HEALTH_CARD') data.sex=$('sex').value;
+    const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds;
+    const verr=validateLicence(data); if(verr){ setMsg('issueMsg','err',verr); return; } }
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
   if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
+  if(!data.holder_id && !data.holder_phone){ setMsg('issueMsg','err',"Please enter the holder's mobile number (with country code, e.g. +14165550123) so they can get their sign-in codes. It isn't needed if you fill in an existing holder id."); return; }
   const fd=new FormData(); fd.append('doc_type',t); fd.append('data',JSON.stringify(data)); fd.append('photo',f,'photo.jpg');
   $('issueBtn').disabled=true; setMsg('issueMsg','info','Signing and timestamping...');
   const r=await api('/api/v1/issuer/documents',{method:'POST',body:fd}); $('issueBtn').disabled=false;
-  if(!r.ok){ setMsg('issueMsg','err',(r.status===503?'Timestamp service unavailable, nothing was issued. ':'')+errText(r.body)); return; }
+  if(!r.ok){ setMsg('issueMsg','err',friendlyIssueError(r.body,r.status)); return; }
   const b=r.body; lastHolderId=b.holder_id; setMsg('issueMsg','ok',(DOC_NAMES[b.doc_type]||'Document')+' issued.');
   addIssued({doc_id:b.doc_id,licence_number:b.licence_number,name:data.given_names+' '+data.family_name});
   $('lk').value=b.doc_id;
@@ -576,7 +586,10 @@ async function loadMyDocs(){
           d.document_number?h('div',{class:'idnum'},d.document_number):null,
           h('dl',{class:'iddates'},h('dt',{},'Issued'),h('dd',{},fmtDate(d.issued_at)),h('dt',{},'Expires'),h('dd',{},fmtDate(d.expires_at)))),
         img),
-      h('div',{class:'idactions'},
+      active?null:h('div',{class:'msg err',style:'display:block;margin:.2rem 1.2rem .9rem'},
+        'This document has been revoked.'+(REVOKE_REASONS_H[d.revoke_reason]?' Reason: '+REVOKE_REASONS_H[d.revoke_reason]+'.':'')
+        +' The PDF can no longer be downloaded or shared. Its QR code still shows "revoked" when scanned.'),
+      h('div',{class:'idactions'}, active?[
         h('button',{onclick:()=>getPdf(d.doc_id,false)},'Download PDF'),
         h('button',{class:'sec',onclick:()=>shareDoc(d,img)},'Share'),
         h('button',{class:'sec',onclick:()=>getPdf(d.doc_id,true)},'Check it'),
@@ -586,7 +599,11 @@ async function loadMyDocs(){
             h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large'),
             h('button',{class:'sec',onclick:()=>getQr(d.doc_id,'offline')},'Offline QR'),
             h('button',{class:'sec',onclick:()=>tamperTest(d.doc_id)},'Tamper test'),
-            h('div',{class:'idid'},'ID '+d.doc_id)))));
+            h('div',{class:'idid'},'ID '+d.doc_id)))
+      ]:[
+        h('button',{class:'sec',onclick:()=>getQr(d.doc_id)},'Download QR'),
+        h('button',{class:'sec',onclick:()=>showBigQr(img.src)},'Show QR large')
+      ]));
     box.append(card);
     api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/qr').then(q=>{ if(q.ok) img.src=URL.createObjectURL(q.body); });
     api('/api/v1/holder/documents/'+encodeURIComponent(d.doc_id)+'/photo').then(q=>{ if(q.ok){ ph.onload=()=>phBox.classList.add('loaded'); ph.src=URL.createObjectURL(q.body); ph.style.display=''; } });
@@ -600,6 +617,9 @@ function showBigQr(src){
   const close=()=>{ ov.remove(); document.removeEventListener('keydown',esc); }; const esc=e=>{ if(e.key==='Escape') close(); };
   ov.onclick=close; document.addEventListener('keydown',esc); document.body.append(ov);
 }
+/* close any open document "More" menu when clicking outside it, or on Escape */
+document.addEventListener('click',e=>{ document.querySelectorAll('details.idmore[open]').forEach(d=>{ if(!d.contains(e.target)) d.open=false; }); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') document.querySelectorAll('details.idmore[open]').forEach(d=>{ d.open=false; }); });
 let _jsqr=null;
 function needJsQR(){ if(window.jsQR) return Promise.resolve(); if(!_jsqr) _jsqr=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='/ui/jsqr.js'; s.onload=ok; s.onerror=()=>{ _jsqr=null; no(new Error('Could not load the QR reader.')); }; document.head.append(s); }); return _jsqr; }
 function b64u(bytes){ let s=''; for(const b of bytes) s+=String.fromCharCode(b); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
@@ -696,7 +716,7 @@ const VERDICT={VALID:['ok','Genuine and unchanged','Issued by the authority and 
   UNKNOWN_ISSUER:['bad','Unknown issuer','Not signed by a trusted issuing key.'],TIMESTAMP_INVALID:['bad','Time stamp problem','The time stamp could not be confirmed.'],
   PHOTO_MISMATCH:['bad','Photo was changed','The photo does not match what was signed.'],
   PDF_ALTERED:['bad','This PDF was altered','The file was changed after it was issued. Trust only the signed record below.'],
-  MALFORMED:['bad','Could not read this','This is not a document we can check.']};
+  MALFORMED:['bad','We can\'t verify this','We couldn\'t read a licence in this file. Please upload the original PDF from the Gov-Doc app.']};
 function renderVerify(r){
   const box=$('vresult'); clear(box); const b=r.body;
   if(!r.ok||!b||!b.result){ box.append(h('div',{class:'msg err'},errText(b))); return; }
@@ -747,11 +767,14 @@ async function vfile(inputId){
   const f=$(inputId).files[0]; if(!f){ $('vresult').replaceChildren(h('div',{class:'msg err'},'Choose a file first.')); return; }
   const head=new Uint8Array(await f.slice(0,8).arrayBuffer()); const isPdf=String.fromCharCode(...head.slice(0,5))==='%PDF-';
   if(isPdf){ const fd=new FormData(); fd.append('file',f); renderVerify(await api('/api/v1/verify/pdf',{method:'POST',body:fd})); return; }
-  try{
-    const c=await decodeImageFile(f);
-    if(c){ renderVerify(await jsonPost('/api/v1/verify/qr',qrBody(c))); return; }
-  }catch(e){ /* not an image the browser can open: let the server try */ }
-  const fd=new FormData(); fd.append('image',f); renderVerify(await api('/api/v1/verify/qr',{method:'POST',body:fd}));
+  // Send the picture to the server so it can read the code AND check its appearance (e.g. a recoloured QR).
+  // Fall back to reading it in the browser only if the server cannot decode the image (some photos/screenshots).
+  const fd=new FormData(); fd.append('image',f);
+  let v=await api('/api/v1/verify/qr',{method:'POST',body:fd});
+  if(!v.ok || (v.body&&v.body.result==='MALFORMED')){
+    try{ const c=await decodeImageFile(f); if(c){ v=await jsonPost('/api/v1/verify/qr',qrBody(c)); } }catch(e){ /* leave the server's result */ }
+  }
+  renderVerify(v);
 }
 $('vPdfBtn').onclick=()=>vfile('vpdf');
 $('vQrBtn').onclick=()=>vfile('vqr');

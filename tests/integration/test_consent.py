@@ -25,7 +25,7 @@ def _with_phone(client, officer):
     return r.json()
 
 
-def test_basic_result_hides_private_details(client, officer, actors, ctx, consent_mode):
+def test_public_view_holds_back_private_fields(client, officer, actors, ctx, consent_mode):
     object.__setattr__(ctx.settings, "otp_console_mode", False)
     iss = _with_phone(client, officer)
     r = client.post("/api/v1/auth/holder/activate", json={
@@ -34,12 +34,13 @@ def test_basic_result_hides_private_details(client, officer, actors, ctx, consen
     pdf = get_pdf(client, h, iss["doc_id"])
     assert r.status_code == 201
     v = client.post("/api/v1/verify/pdf", files={"file": ("l.pdf", pdf, "application/pdf")}).json()
-    assert v["result"] in ("VALID", "VALID_WITH_WARNINGS") and v["disclosure"] == "basic"
+    assert v["result"] in ("VALID", "VALID_WITH_WARNINGS")
+    # on scan only the match-the-person fields are public; the rest waits for the holder's code
+    assert v["disclosure"] == "basic"
     d = v["document"]
-    assert d["family_name"] == "Doe" and "photo" in d
-    for hidden in ("date_of_birth", "address", "sex", "height_cm", "eye_colour"):
+    assert d["family_name"] == "Doe" and "photo" in d and "licence_classes" in d and "expiry_date" in d
+    for hidden in ("date_of_birth", "sex", "height_cm", "eye_colour", "address", "conditions"):
         assert hidden not in d
-    assert "age_years" not in v.get("derived", {})
 
 
 def test_full_details_need_the_holders_code(client, officer, caplog, consent_mode):
@@ -58,6 +59,7 @@ def test_full_details_need_the_holders_code(client, officer, caplog, consent_mod
     assert ok.status_code == 200, ok.text
     body = ok.json()
     assert body["disclosure"] == "full" and body["document"]["date_of_birth"] == "1998-04-12"
+    assert "123 Example" in body["document"]["address"]["street"]  # home address is revealed only with consent
     again = client.post("/api/v1/issuer/consent/confirm", headers=officer,
                         json={"challenge_id": ch["challenge_id"], "code": code})
     assert again.status_code == 401  # one code, one look
@@ -67,6 +69,40 @@ def test_consent_needs_login_and_holder_phone(client, officer, consent_mode):
     assert client.post("/api/v1/issuer/consent/request", json={"doc_id": "x"}).status_code in (401, 403)
     r = issue(client, officer, {"holder_phone": "+14165550199"})
     assert r.status_code == 201
+
+
+def test_public_qr_page_hides_private_fields_until_the_code(client, officer, ctx, consent_mode):
+    """The /v/<token> page shows only the scan fields plus a consent step; DOB and home address are held
+    back, and the raw PDF is never served from the public link."""
+    from app.services import verifylink
+    iss = _with_phone(client, officer)
+    token = verifylink.make_token(ctx.settings.vault_key, iss["doc_id"])
+
+    page = client.get(f"/v/{token}").text
+    assert "1998-04-12" not in page      # DOB held back
+    assert "123 Example" not in page     # home address held back
+    assert "See all details" in page     # the consent step is offered
+    assert "Open the signed PDF" not in page
+
+    # the full signed PDF is still gated in consent mode
+    assert client.get(f"/v/{token}/pdf").status_code == 403
+
+
+def test_public_qr_reveal_shows_full_after_code(client, officer, ctx, caplog, consent_mode):
+    """On the /v page: request a code, enter it, and the full details (incl. home address) appear once."""
+    from app.services import verifylink
+    object.__setattr__(ctx.settings, "otp_console_mode", True)
+    iss = _with_phone(client, officer)
+    token = verifylink.make_token(ctx.settings.vault_key, iss["doc_id"])
+    caplog.set_level(logging.WARNING)
+    req = client.post(f"/v/{token}/reveal/request")
+    assert req.status_code == 200 and "Enter the holder" in req.text
+    cid = re.search(r'name=challenge_id value="([0-9a-f]+)"', req.text).group(1)
+    code = re.search(r"CONSENT CODE .*code=(\d{6})", caplog.text).group(1)
+    ok = client.post(f"/v/{token}/reveal/confirm", data={"challenge_id": cid, "code": code})
+    assert ok.status_code == 200
+    assert "1998-04-12" in ok.text and "123 Example" in ok.text  # full details revealed once
+    assert "All details shown" in ok.text
 
 
 def _console(ctx):

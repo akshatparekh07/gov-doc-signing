@@ -14,7 +14,7 @@ const VERDICT = {
   TIMESTAMP_INVALID: ['bad', 'shieldx', 'Time stamp problem', 'The independent time stamp could not be confirmed.'],
   PHOTO_MISMATCH: ['bad', 'shieldx', 'Photo was changed', 'The photo does not match what was signed.'],
   PDF_ALTERED: ['bad', 'shieldx', 'This PDF was altered', 'The file was changed after it was issued. Do not trust it.'],
-  MALFORMED: ['bad', 'alert', 'Could not read this', 'This is not a document we can check. Make sure you scanned the QR code on the document itself.'],
+  MALFORMED: ['bad', 'alert', 'We can\'t verify this', 'We couldn\'t read a licence in this file. Please upload the original PDF from the Gov-Doc app.'],
 };
 const CHECKS = {
   format: 'File is readable', algorithm: 'Approved signature type', issuer: 'Signed by a trusted issuer', signature: 'Not changed since signing',

@@ -12,5 +12,8 @@ jobs:
       - run: ruff check app scripts tests
       - run: mypy app || true   # advisory until type coverage is complete
       - run: bandit -r app scripts -ll
-      - run: pip-audit
+      # CVE-2026-137940: a medium DoS in Pillow's ImageMath (INT32_MIN / -1), fixed in Pillow 13.1.0
+      # (not yet on PyPI; latest is 13.0.0). We never import or use ImageMath, so the path is unreachable.
+      # Remove this ignore once we can pin pillow>=13.1.0.
+      - run: pip-audit --ignore-vuln CVE-2026-137940
       - run: pytest

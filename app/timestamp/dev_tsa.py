@@ -22,7 +22,7 @@ TSA_POLICY = "1.3.6.1.4.1.99999.1"
 
 
 class LocalDevTSA:
-    def __init__(self, key, cert: x509.Certificate, name: str = "Dev TSA"):
+    def __init__(self, key, cert: x509.Certificate, name: str = "Akshat TSA"):
         self.key = key
         self.cert = cert
         self.name = name

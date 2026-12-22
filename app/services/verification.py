@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
 import re
 
@@ -28,6 +29,62 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_PDF = 10 * 1024 * 1024
 
+# Plain-language messages for the "cannot even read a credential out of this" cases (MALFORMED). These are
+# shown to a non-technical verifier. They are deliberately NOT "altered": a file with no embedded credential is
+# not a Gov-Doc document at all, whereas a genuine signed PDF that was edited is reported as PDF_ALTERED (with the
+# field-by-field breakdown) by the checks further down.
+NO_CREDENTIAL_MESSAGE = (
+    "This isn't a genuine Gov-Doc licence, or it was changed when another app saved it. Please upload the "
+    "original PDF straight from the Gov-Doc app. Renaming the file is fine.")
+
+
+def _friendly_pdf_error(detail: str) -> str:
+    d = (detail or "").lower()
+    if "credential.jws" in d:  # missing, or present but unreadable
+        return NO_CREDENTIAL_MESSAGE
+    if "not a pdf" in d:
+        return "This is not a PDF file. Upload the PDF you downloaded from Gov-Doc."
+    if "encrypted" in d:
+        return ("This PDF is password-protected, so it cannot be checked. Upload the original, unprotected PDF "
+                "from Gov-Doc.")
+    return detail
+
+
+# Shown when a QR code / pasted code can't be read or isn't a Gov-Doc code at all (not when a genuine code was
+# edited -- that still goes through the checks and comes back as altered / not genuine).
+UNREADABLE_QR_MESSAGE = (
+    "This code can't be read. It may have been changed, or it isn't a genuine Gov-Doc code. Please scan the "
+    "QR code on the licence again, or upload the original licence PDF.")
+
+
+def _qr_is_recoloured(image_bytes: bytes) -> bool:
+    """True if an uploaded QR image carries real colour. The issuer's QR is plain black-on-white, so meaningful
+    colour means the code was redrawn / recoloured. This is an APPEARANCE signal only -- it never changes the
+    signature-based verdict. Limits: a greyscale shade change is not detected (no colour), and a strong colour
+    cast from a photo, scan or screen can trip it. Works for every licence (the issued QR is always black/white)."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        im.thumbnail((96, 96))
+    except Exception:
+        return False
+    raw = im.tobytes()  # flat RGB bytes
+    n = len(raw) // 3
+    if n == 0:
+        return False
+    coloured = sum(1 for i in range(0, 3 * n, 3) if (max(raw[i:i + 3]) - min(raw[i:i + 3])) > 60)
+    return coloured / n > 0.05
+
+
+def _friendly_qr_image_error(detail: str) -> str:
+    d = (detail or "").lower()
+    if "too large" in d:
+        return "That image is too large. Please upload a smaller, clear photo of the QR code."
+    if "no qr" in d or "not a readable image" in d:
+        return ("We couldn't find a QR code in that image. Please upload a clear photo of the QR code on the "
+                "licence, or the original licence PDF.")
+    return UNREADABLE_QR_MESSAGE
+
 
 class _Stop(Exception):
     def __init__(self, result: str, check: str, message: str):
@@ -47,7 +104,7 @@ class VerificationService:
         try:
             ex = extract_credential(pdf)
         except PDFFormatError as e:
-            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+            return self._response("MALFORMED", {"format": "fail"}, [], message=_friendly_pdf_error(str(e)))
         return self._run(ex.jws, tst=ex.tsr, photo=ex.photo, pdf=pdf, mode="pdf")
 
     def verify_link_token(self, token: str) -> dict:
@@ -74,8 +131,7 @@ class VerificationService:
         except (codec.QRFormatError, ValueError, UnicodeError):
             return self._response(
                 "MALFORMED", {"format": "fail"}, [],
-                message="unreadable QR content: paste the signed text (it starts with eyJ) or the QR data, "
-                        "or upload the PDF / QR image instead")
+                message=UNREADABLE_QR_MESSAGE)
         return self._run(token, tst=None, photo=None, pdf=None, mode="qr")
 
     @staticmethod
@@ -100,19 +156,21 @@ class VerificationService:
 
     def verify_qr_image(self, image: bytes) -> dict:
         if len(image) > MAX_IMAGE:
-            return self._response("MALFORMED", {"format": "fail"}, [], message="image too large")
+            return self._response("MALFORMED", {"format": "fail"}, [],
+                                  message=_friendly_qr_image_error("image too large"))
         try:
             cands = codec.decode_qr_image(image)
         except codec.QRFormatError as e:
-            return self._response("MALFORMED", {"format": "fail"}, [], message=str(e))
+            return self._response("MALFORMED", {"format": "fail"}, [], message=_friendly_qr_image_error(str(e)))
         from app.services import verifylink
         for c in cands:
             link = verifylink.token_from_url(c.decode("utf-8", "ignore"))
             if link:
-                return self.verify_link_token(link)
+                return self._mark_qr_appearance(self.verify_link_token(link), image)
         for c in cands:
             try:
-                return self._run(codec.qr_bytes_to_jws(c), tst=None, photo=None, pdf=None, mode="qr")
+                return self._mark_qr_appearance(
+                    self._run(codec.qr_bytes_to_jws(c), tst=None, photo=None, pdf=None, mode="qr"), image)
             except codec.QRFormatError:
                 continue
             except ValueError:
@@ -124,8 +182,19 @@ class VerificationService:
             except UnicodeDecodeError:
                 continue
             if txt.count(".") == 2:
-                return self._run(txt, tst=None, photo=None, pdf=None, mode="qr")
-        return self._response("MALFORMED", {"format": "fail"}, [], message="QR code is not a gov-doc credential")
+                return self._mark_qr_appearance(self._run(txt, tst=None, photo=None, pdf=None, mode="qr"), image)
+        return self._response("MALFORMED", {"format": "fail"}, [], message=UNREADABLE_QR_MESSAGE)
+
+    @staticmethod
+    def _mark_qr_appearance(result: dict, image: bytes) -> dict:
+        """Add a SECONDARY appearance note when a genuine code was uploaded as a recoloured image. Advisory only:
+        it never flips the verdict (that stays driven by the signature on the QR's data)."""
+        if result.get("result") in ("VALID", "VALID_WITH_WARNINGS") and _qr_is_recoloured(image):
+            result.setdefault("warnings", []).append({
+                "code": "QR_APPEARANCE_DIFFERS",
+                "message": "Note: this code looks different from the one we issued (for example its colour, or a "
+                           "photo/scan of it). The signed details are genuine and unchanged."})
+        return result
 
     # --- core ---------------------------------------------------------------------
     def _run(self, token: str, *, tst: bytes | None, photo: bytes | None, pdf: bytes | None,
@@ -198,7 +267,10 @@ class VerificationService:
             except Exception:  # noqa: BLE001
                 raise _Stop("INVALID_SIGNATURE", "revocation", "revocation list unavailable or invalid") from None
             if payload.doc_id in revoked:
-                raise _Stop("REVOKED", "revocation", "document has been revoked")
+                reason = self._revoke_reason_label(payload.doc_id)
+                raise _Stop("REVOKED", "revocation",
+                            "The authority has cancelled this document. Do not accept it."
+                            + (f" Reason: {reason}." if reason else ""))
             checks["revocation"] = "pass"
             # 10: the PDF file itself: signature over every byte, then what is printed on the page
             if mode == "pdf":
@@ -287,6 +359,21 @@ class VerificationService:
         return info
 
     # --- response shaping -----------------------------------------------------------
+    _REVOKE_REASON_LABELS = {"LOST": "Reported lost", "STOLEN": "Reported stolen",
+                             "SUSPENDED": "Suspended by the authority", "DATA_ERROR": "Issued with incorrect details",
+                             "SUPERSEDED": "Replaced by a newer document"}
+
+    def _revoke_reason_label(self, doc_id: str) -> str | None:
+        """Friendly text for why a document was revoked, read from the registry (demo: not part of the signed list)."""
+        from app.db.models import Document
+        try:
+            with self.ctx.session() as s:
+                d = s.get(Document, doc_id)
+                code = d.revoke_reason if d is not None else None
+        except Exception:  # noqa: BLE001  the verdict stands even if the reason can't be read
+            return None
+        return self._REVOKE_REASON_LABELS.get(code, code) if code else None
+
     def _document(self, p: PayloadV1, photo: bytes | None) -> dict:
         s = p.subject.model_dump(mode="json", exclude_none=True)
         d = {"doc_id": p.doc_id, "doc_type": p.doc_type, **s}

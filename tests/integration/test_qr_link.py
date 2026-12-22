@@ -37,6 +37,32 @@ def test_qr_is_a_short_link_and_opens_a_verified_page(client, officer, actors):
     assert pdf.status_code == 200 and pdf.content[:5] == b"%PDF-" and "inline" in pdf.headers["content-disposition"]
 
 
+def test_consent_mode_shows_roadside_fields_but_not_the_full_pdf(client, officer, actors, ctx):
+    """A roadside scan in consent mode must still show who the licence belongs to and that it is valid
+    (name, photo, number, classes, expiry, verdict) while never handing over the full PII PDF."""
+    b, hdr = _holder(client, actors, officer)
+    path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
+    object.__setattr__(ctx.settings, "disclosure_mode", "consent")
+    try:
+        page = client.get(path).text
+        # what a roadside check needs is shown:
+        assert "Genuine and unchanged" in page                 # the verdict
+        assert "Jane Marie" in page and "Doe" in page          # who it belongs to
+        assert b["licence_number"] in page                     # the document number
+        assert "src=\"data:image/" in page                     # the signed photo, to compare against the holder
+        assert "Valid until" in page and "Classes" in page     # validity + licence classes
+        assert "1998-04-12" not in page and "123 Example" not in page  # DOB and address held back until the code
+        assert "See all details" in page                       # the holder-consent step is offered
+        # but the full signed PDF is still never handed over from the public link
+        assert "/pdf" not in page                              # no full-PDF button
+        pdf = client.get(path + "/pdf")
+        assert pdf.status_code == 403 and pdf.content[:5] != b"%PDF-"
+    finally:
+        object.__setattr__(ctx.settings, "disclosure_mode", "open")
+    # back in open mode the signed PDF is served as before
+    assert client.get(path + "/pdf").content[:5] == b"%PDF-"
+
+
 def test_forged_or_guessed_links_are_refused(client, officer, actors):
     b, hdr = _holder(client, actors, officer)
     path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
@@ -51,10 +77,17 @@ def test_forged_or_guessed_links_are_refused(client, officer, actors):
 def test_revoked_document_does_not_show_valid(client, officer, actors):
     b, hdr = _holder(client, actors, officer)
     path = _link(client, hdr, b["doc_id"]).replace("http://localhost:8000", "")
+    # before revoking, the holder can download their PDF
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/pdf", headers=hdr).status_code == 200
     r = client.post(f"/api/v1/issuer/licences/{b['doc_id']}/revoke", headers=officer, json={"reason": "LOST"})
     assert r.status_code in (200, 204), r.text
+    # scanning the QR shows revoked, with the reason
     page = client.get(path)
     assert "Genuine and unchanged" not in page.text and "REVOKED" in page.text.upper()
+    assert "Reported lost" in page.text
+    # the holder can no longer download or share the revoked licence, but its QR still works
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/pdf", headers=hdr).status_code == 403
+    assert client.get(f"/api/v1/holder/documents/{b['doc_id']}/qr", headers=hdr).status_code == 200
 
 
 def test_scanned_link_text_and_image_verify_through_the_api(client, officer, actors):
