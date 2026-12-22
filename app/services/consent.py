@@ -25,11 +25,12 @@ PUBLIC_REQUESTER = "public-verify-link"
 # Set only while an officer's confirmed request is being answered; the verifier then returns everything.
 FULL_DISCLOSURE: ContextVar[bool] = ContextVar("full_disclosure", default=False)
 
-# What a roadside verifier sees without the holder's consent: the same facts printed on the face of a
-# physical licence. Only the home address (and the residence "region") stays behind the consent code.
+# What a roadside verifier sees without the holder's consent. The current policy makes every printed field
+# public (including the home address), so nothing is redacted and redact() marks the result "full". The set
+# and redact() are kept so a stricter policy can drop fields later and re-enable the consent reveal.
 BASIC_KEYS = {"doc_id", "doc_type", "licence_number", "passport_number", "id_number", "card_number", "family_name",
               "given_names", "date_of_birth", "sex", "height_cm", "eye_colour", "conditions", "nationality",
-              "place_of_birth", "licence_classes", "issue_date", "expiry_date", "photo"}
+              "place_of_birth", "region", "address", "licence_classes", "issue_date", "expiry_date", "photo"}
 
 
 def mask_phone(phone: str) -> str:
@@ -37,12 +38,19 @@ def mask_phone(phone: str) -> str:
 
 
 def redact(out: dict) -> dict:
-    """The basic result: enough for a roadside check (who, which document, valid until, photo, over-age flags)."""
-    if "document" in out:
-        out["document"] = {k: v for k, v in out["document"].items() if k in BASIC_KEYS}
-        out["disclosure"] = "basic"
-        if "derived" in out:
-            out["derived"] = {k: v for k, v in out["derived"].items() if k.startswith("age_over")}
+    """Public roadside view. Keeps only BASIC_KEYS. With the current policy every field is public, so nothing
+    is dropped and the result is marked "full" (no consent reveal is offered). If a stricter policy drops a
+    field, the result is marked "basic" and the holder-consent reveal is offered for the hidden fields."""
+    doc = out.get("document")
+    if doc is not None:
+        kept = {k: v for k, v in doc.items() if k in BASIC_KEYS}
+        if len(kept) == len(doc):
+            out["disclosure"] = "full"
+        else:
+            out["document"] = kept
+            out["disclosure"] = "basic"
+            if "derived" in out:
+                out["derived"] = {k: v for k, v in out["derived"].items() if k.startswith("age_over")}
     return out
 
 

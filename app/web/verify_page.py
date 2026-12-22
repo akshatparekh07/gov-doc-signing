@@ -161,19 +161,20 @@ def render_result(v: dict, token: str, home_link: bool = True, allow_pdf: bool =
             rows.append(("Classes", _e(", ".join(d["licence_classes"]))))
         if d.get("conditions"):
             rows.append(("Conditions", _e(", ".join(d["conditions"]))))
+        addr = d.get("address") or {}
+        if addr:
+            line2 = " ".join(x for x in (addr.get("region"), addr.get("postal_code")) if x)
+            addr_str = ", ".join(_e(p) for p in (addr.get("street"), addr.get("city"), line2, addr.get("country")) if p)
+            if addr_str:
+                rows.append(("Address", addr_str))
         kind = _e(TITLES.get(d.get("doc_type"), "Document"))
         out.append(f'<div class=card><div class=head>{img}<div><div class=kind>{kind}'
                    f'</div><div class=nm>{_e(d.get("given_names"))} {_e(d.get("family_name"))}</div>'
                    f'<div class=num>{_e(num)}</div></div></div><dl>'
                    + "".join(f"<dt>{k}</dt><dd>{x}</dd>" for k, x in rows) + "</dl></div>")
     if (consent[0] if consent else None) == "granted" and d:
-        addr = d.get("address") or {}
-        line2 = " ".join(x for x in (addr.get("region"), addr.get("postal_code")) if x)
-        addr_str = ", ".join(_e(p) for p in (addr.get("street"), addr.get("city"), line2, addr.get("country")) if p)
-        body = (f"<dl><dt>Home address</dt><dd>{addr_str}</dd></dl>" if addr_str
-                else "<p><small>No additional private details on this document.</small></p>")
-        out.append("<div class=card><h2>Private details</h2>"
-                   "<p><small>Shown once, with the holder&#39;s consent.</small></p>" + body + "</div>")
+        out.append("<div class=card><h2>Private details</h2><p><small>Shown once, with the holder&#39;s "
+                   "consent.</small></p></div>")
     elif v.get("disclosure") == "basic" and d:
         out.append(_consent_card(token, consent))
     bad = [i for i in (v.get("integrity") or []) if i.get("status") == "changed"]
