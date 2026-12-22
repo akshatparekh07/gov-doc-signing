@@ -33,9 +33,8 @@ MAX_PDF = 10 * 1024 * 1024
 # not a Gov-Doc document at all, whereas a genuine signed PDF that was edited is reported as PDF_ALTERED (with the
 # field-by-field breakdown) by the checks further down.
 NO_CREDENTIAL_MESSAGE = (
-    "This is not a Gov-Doc document: it has no embedded digital signature. It looks like the file was re-saved or "
-    "exported by another app (for example Canva, or 'print to PDF'), which removes the signature. Upload the "
-    "original PDF you downloaded from Gov-Doc (renaming the file is fine; re-saving it in another app is not).")
+    "This isn't a genuine Gov-Doc licence, or it was changed when another app saved it. Please upload the "
+    "original PDF straight from the Gov-Doc app. Renaming the file is fine.")
 
 
 def _friendly_pdf_error(detail: str) -> str:

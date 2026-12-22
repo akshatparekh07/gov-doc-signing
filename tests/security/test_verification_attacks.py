@@ -289,9 +289,10 @@ def test_credential_less_pdf_message_is_plain_language(client):
     r = _verify_pdf(client, b.getvalue())
     assert r["result"] == "MALFORMED", r
     msg = r.get("message", "")
-    assert "credential.jws" not in msg.lower()
-    assert "signature" in msg.lower()
-    assert "rename" in msg.lower() or "original" in msg.lower()
+    # plain language: no file-format or crypto jargon a first-time user wouldn't know
+    for jargon in ("credential.jws", "embedded digital signature", "print to pdf", "pades", "jws"):
+        assert jargon not in msg.lower(), msg
+    assert "original" in msg.lower()  # tells them to upload the original PDF
 
 
 def test_not_yet_valid_expired_and_revoked_states(client, ctx, clock, pdf, officer, issued):

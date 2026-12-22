@@ -696,7 +696,7 @@ const VERDICT={VALID:['ok','Genuine and unchanged','Issued by the authority and 
   UNKNOWN_ISSUER:['bad','Unknown issuer','Not signed by a trusted issuing key.'],TIMESTAMP_INVALID:['bad','Time stamp problem','The time stamp could not be confirmed.'],
   PHOTO_MISMATCH:['bad','Photo was changed','The photo does not match what was signed.'],
   PDF_ALTERED:['bad','This PDF was altered','The file was changed after it was issued. Trust only the signed record below.'],
-  MALFORMED:['bad','Could not read this','This is not a document we can check.']};
+  MALFORMED:['bad','We can\'t verify this','We couldn\'t read a licence in this file. Please upload the original PDF from the Gov-Doc app.']};
 function renderVerify(r){
   const box=$('vresult'); clear(box); const b=r.body;
   if(!r.ok||!b||!b.result){ box.append(h('div',{class:'msg err'},errText(b))); return; }

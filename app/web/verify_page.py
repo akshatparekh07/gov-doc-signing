@@ -42,7 +42,7 @@ VERDICT = {
     "PHOTO_MISMATCH": ("bad", "Photo was changed", "The photo does not match what was signed."),
     "PDF_ALTERED": ("bad", "This PDF was altered: do not trust it",
                     "The file was changed after it was issued. The authentic signed record is shown below; compare it with the PDF."),
-    "MALFORMED": ("bad", "Could not read this", "This is not a document we can check."),
+    "MALFORMED": ("bad", "We can't verify this", "We couldn't read a licence in this file. Please upload the original PDF from the Gov-Doc app."),
 }
 CSS = """
 :root{color-scheme:light dark;--bg:#f6f7fb;--sf:#fff;--tx:#0a1628;--mu:#667085;--ln:#e7e9f2;--ok:#047857;--okb:#ecfdf5;--wn:#b45309;--wnb:#fffbeb;--bd:#dc2626;--bdb:#fef2f2;--br:#0f766e}
