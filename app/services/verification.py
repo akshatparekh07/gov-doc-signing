@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
 import re
 
@@ -54,6 +55,25 @@ def _friendly_pdf_error(detail: str) -> str:
 UNREADABLE_QR_MESSAGE = (
     "This code can't be read. It may have been changed, or it isn't a genuine Gov-Doc code. Please scan the "
     "QR code on the licence again, or upload the original licence PDF.")
+
+
+def _qr_is_recoloured(image_bytes: bytes) -> bool:
+    """True if an uploaded QR image carries real colour. The issuer's QR is plain black-on-white, so meaningful
+    colour means the code was redrawn / recoloured. This is an APPEARANCE signal only -- it never changes the
+    signature-based verdict. Limits: a greyscale shade change is not detected (no colour), and a strong colour
+    cast from a photo, scan or screen can trip it. Works for every licence (the issued QR is always black/white)."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        im.thumbnail((96, 96))
+    except Exception:
+        return False
+    raw = im.tobytes()  # flat RGB bytes
+    n = len(raw) // 3
+    if n == 0:
+        return False
+    coloured = sum(1 for i in range(0, 3 * n, 3) if (max(raw[i:i + 3]) - min(raw[i:i + 3])) > 60)
+    return coloured / n > 0.05
 
 
 def _friendly_qr_image_error(detail: str) -> str:
@@ -146,10 +166,11 @@ class VerificationService:
         for c in cands:
             link = verifylink.token_from_url(c.decode("utf-8", "ignore"))
             if link:
-                return self.verify_link_token(link)
+                return self._mark_qr_appearance(self.verify_link_token(link), image)
         for c in cands:
             try:
-                return self._run(codec.qr_bytes_to_jws(c), tst=None, photo=None, pdf=None, mode="qr")
+                return self._mark_qr_appearance(
+                    self._run(codec.qr_bytes_to_jws(c), tst=None, photo=None, pdf=None, mode="qr"), image)
             except codec.QRFormatError:
                 continue
             except ValueError:
@@ -161,8 +182,19 @@ class VerificationService:
             except UnicodeDecodeError:
                 continue
             if txt.count(".") == 2:
-                return self._run(txt, tst=None, photo=None, pdf=None, mode="qr")
+                return self._mark_qr_appearance(self._run(txt, tst=None, photo=None, pdf=None, mode="qr"), image)
         return self._response("MALFORMED", {"format": "fail"}, [], message=UNREADABLE_QR_MESSAGE)
+
+    @staticmethod
+    def _mark_qr_appearance(result: dict, image: bytes) -> dict:
+        """Add a SECONDARY appearance note when a genuine code was uploaded as a recoloured image. Advisory only:
+        it never flips the verdict (that stays driven by the signature on the QR's data)."""
+        if result.get("result") in ("VALID", "VALID_WITH_WARNINGS") and _qr_is_recoloured(image):
+            result.setdefault("warnings", []).append({
+                "code": "QR_APPEARANCE_DIFFERS",
+                "message": "Note: this code looks different from the one we issued (for example its colour, or a "
+                           "photo/scan of it). The signed details are genuine and unchanged."})
+        return result
 
     # --- core ---------------------------------------------------------------------
     def _run(self, token: str, *, tst: bytes | None, photo: bytes | None, pdf: bytes | None,

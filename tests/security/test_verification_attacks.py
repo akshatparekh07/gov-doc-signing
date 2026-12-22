@@ -295,6 +295,34 @@ def test_credential_less_pdf_message_is_plain_language(client):
     assert "original" in msg.lower()  # tells them to upload the original PDF
 
 
+def test_recoloured_qr_is_genuine_with_an_appearance_note(client, pdf):
+    """Recolouring the QR (same signed data) must stay 'Genuine' -- the signature drives the verdict -- but
+    carry a SECONDARY appearance note. A plain black/white code (as issued) carries no such note."""
+    from app.qr import codec
+    data = codec.jws_to_qr_bytes(extract_credential(pdf).jws)
+    img = codec.make_qr_image(data)[0].convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+
+    def _codes(resp):
+        return {w.get("code") for w in resp.get("warnings", [])}
+
+    r = client.post("/api/v1/verify/qr", files={"image": ("qr.png", buf.getvalue(), "image/png")}).json()
+    assert r["result"] in ("VALID", "VALID_WITH_WARNINGS")
+    assert "QR_APPEARANCE_DIFFERS" not in _codes(r)  # as issued (black/white): no note
+
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            if px[x, y][0] < 128:  # dark module -> red, same data
+                px[x, y] = (220, 20, 20)
+    buf2 = io.BytesIO()
+    img.save(buf2, "PNG")
+    r2 = client.post("/api/v1/verify/qr", files={"image": ("qr.png", buf2.getvalue(), "image/png")}).json()
+    assert r2["result"] in ("VALID", "VALID_WITH_WARNINGS")  # verdict unchanged
+    assert "QR_APPEARANCE_DIFFERS" in _codes(r2)  # recolour flagged as appearance only
+
+
 def test_unreadable_qr_message_is_plain_language(client):
     """A damaged/altered or unreadable QR comes back MALFORMED with plain wording -- no 'eyJ', 'QR data' or
     'signed text' jargon -- and points the user at the real licence."""
