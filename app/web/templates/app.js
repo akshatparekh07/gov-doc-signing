@@ -462,11 +462,11 @@ $('issueBtn').onclick = async()=>{
   const t=$('dtype').value;
   const data={family_name:$('fn').value.trim(),given_names:$('gn').value.trim(),date_of_birth:$('dob').value.trim()};
   const addr=()=>({street:$('st').value.trim(),city:$('city').value.trim(),region:$('reg').value.trim(),postal_code:$('pc').value.trim(),country:$('cc').value.trim().toUpperCase()});
+  if($('sex').value) data.sex=$('sex').value;
   if(t==='DRIVERS_LICENCE'){ data.licence_classes=$('cls').value.split(',').map(s=>s.trim()).filter(Boolean); data.address=addr();
     data.eye_colour=$('eye').value; data.height_cm=parseInt($('hgt').value,10);
     const conds=[...$('conds').querySelectorAll('input:checked')].map(i=>i.value); if(conds.length) data.conditions=conds;
     const verr=validateLicence(data); if(verr){ setMsg('issueMsg','err',verr); return; } }
-  if($('sex').value) data.sex=$('sex').value;
   if($('issd').value.trim()) data.issue_date=$('issd').value.trim(); if($('expd').value.trim()) data.expiry_date=$('expd').value.trim();
   if($('hid').value.trim()) data.holder_id=$('hid').value.trim();
   if($('hphone').value.trim()) data.holder_phone=$('hphone').value.trim();
